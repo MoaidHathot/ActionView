@@ -104,8 +104,6 @@ export function CodeBlock({ block }: Props) {
         {annotationsByLine.size > 0 && (
           <CodeAnnotationsOverlay
             annotations={annotationsByLine}
-            code={code}
-            showLineNumbers={showLineNumbers}
           />
         )}
       </div>
@@ -120,11 +118,9 @@ export function CodeBlock({ block }: Props) {
  * so we render annotations as a side panel + line-number cross-references.)
  */
 function CodeAnnotationsOverlay({
-  annotations, code: _code, showLineNumbers: _showLineNumbers,
+  annotations,
 }: {
   annotations: Map<number, CodeAnnotation[]>;
-  code: string;
-  showLineNumbers: boolean;
 }) {
   const sorted = [...annotations.entries()].sort(([a], [b]) => a - b);
   return (

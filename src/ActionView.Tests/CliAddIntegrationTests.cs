@@ -76,6 +76,16 @@ public class CliAddIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task RapidInlineAdds_PreserveEveryDistinctSubmission()
+    {
+        var exits = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+            RunAdd("--json", EntryJson.Replace("Ship", $"Ship {i}")))));
+        Assert.All(exits, x => Assert.Equal(0, x.ExitCode));
+        var files = Directory.GetFiles(Path.Combine(_tempDir, "data", "inbox"), "*.json");
+        Assert.Equal(8, files.Select(p => JsonDocument.Parse(File.ReadAllText(p)).RootElement.GetProperty("title").GetString()).Distinct().Count());
+    }
+
+    [Fact]
     public void Add_GroupIdSwallowsFollowingFlag_ErrorsAndWritesNothing()
     {
         // Shell dropped the empty "" so argv collapsed to `--group-id --wait`.

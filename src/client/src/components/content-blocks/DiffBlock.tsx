@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { parsePatch, structuredPatch } from 'diff';
+import { parsePatch } from 'diff';
 import type { ContentBlock } from '../../types';
 import { CopyButton } from '../CopyButton';
 
@@ -254,8 +254,3 @@ function materialiseHunk(raw: {
     lines: out,
   };
 }
-
-// Re-exported so callers can build a diff inline if they have before/after
-// strings rather than a pre-formatted unified diff (not used by the renderer
-// but exposed for completeness / future server-side helpers).
-export { structuredPatch };

@@ -19,7 +19,7 @@ interface Props {
  * jump back to that moment in the video.
  */
 export function GalleryBlock({ block }: Props) {
-  const images = block.images ?? [];
+  const images = useMemo(() => block.images ?? [], [block.images]);
 
   const lightboxImages: LightboxImage[] = useMemo(
     () => images.map((img) => ({

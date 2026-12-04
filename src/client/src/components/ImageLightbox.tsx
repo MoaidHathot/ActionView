@@ -28,7 +28,13 @@ interface Props {
  *   - Mouse wheel / +/- keys / pinch-equivalent +- buttons to zoom
  *   - Drag to pan when zoomed
  */
-export function LightboxCarousel({ images, index, visible, onClose, onIndexChange }: Props) {
+export function LightboxCarousel(props: Props) {
+  if (!props.visible || !props.images.length) return null;
+  const index = clampIndex(props.index, props.images.length);
+  return <CarouselFrame key={`${index}:${props.images[index].src}`} {...props} />;
+}
+
+function CarouselFrame({ images, index, visible, onClose, onIndexChange }: Props) {
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
@@ -37,12 +43,6 @@ export function LightboxCarousel({ images, index, visible, onClose, onIndexChang
   const current = images[safeIndex];
   const hasPrev = safeIndex > 0;
   const hasNext = safeIndex < images.length - 1;
-
-  // Reset zoom + pan when the visible image changes.
-  useEffect(() => {
-    setZoom(1);
-    setOffset({ x: 0, y: 0 });
-  }, [safeIndex, visible]);
 
   const goPrev = useCallback(() => {
     if (hasPrev) onIndexChange(safeIndex - 1);

@@ -141,6 +141,7 @@ export function EntryList({
           {entry.subtitle && (
             <div className="entry-list-item-subtitle">{entry.subtitle}</div>
           )}
+          {entry.workflow?.summary && <div className="work-list-reason">{entry.workflow.summary.reason}</div>}
           <div className="entry-list-item-meta">
             <button type="button" className="entry-source" title={`Filter by producer: ${entry.source}`}
               onClick={e => { e.stopPropagation(); onSourceClick(entry.source); }}>{entry.source}</button>

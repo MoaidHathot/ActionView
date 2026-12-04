@@ -75,6 +75,8 @@ The dashboard is served at `http://localhost:5000`. In development mode, Vite ru
 
 The dashboard provides:
 
+- **Interactive workflows** -- collect typed human answers, review/edit rows, request clarification and submit exact selections. Producer receipts distinguish queued, launched, completed and ambiguous work. [Try the PR and diagnosis pilots](samples/workflows/README.md) or see the [workflow contract](skills/actionview/references/interactive-workflows.md).
+
 - **Active view** -- all pending entries, ordered by pinned → priority → severity → date (or a sort field/direction you choose), with real-time updates via SignalR.
 - **Saved views** -- named filter presets (by tag and/or type) that split the feed into lanes such as Work and Personal. Configure them in `actionview.json` or manage them from the UI (add, rename, change icon/tags, reorder, delete); each pill shows a live count, and an always-present **All** view shows everything.
 - **Filtering & sort** -- filter by type, severity, source, tags (with **Any/All** matching), and free-text search; sort by created/priority/severity/title, ascending or descending. Tags appear on each row and are click-to-filter.
@@ -211,6 +213,10 @@ The server exposes these endpoints:
 | `POST` | `/api/entries` | Ingest an entry (raw JSON body). On failure returns `400` with `{ error: "validation_failed", validation: { ok, errors[], warnings[] } }`. |
 | `POST` | `/api/entries/validate` | Validate an entry (raw JSON body) **without** ingesting. Query: `strict`, `includeNormalized`. Returns `{ ok, errors[], warnings[] }`. |
 | `GET` | `/api/entries/{id}` | Get entry detail (marks as viewed) |
+| `PUT` / `GET` | `/api/submissions/{uuid}` | Queue an idempotent submission / read its confirmed delivery receipt. |
+| `GET` / `POST` | `/api/entries/{id}/workflow` | Read durable interaction state / save a review decision with revision, sequence and instance checks. |
+| `POST` | `/api/entries/{id}/workflow/responses/{uuid}` | Producer claims a response and reports its per-item result. |
+| `GET` | `/api/batches/{uuid}` | Inspect a shared command batch receipt without replaying any commands. |
 | `PUT` | `/api/entries/{id}` | Update an active entry in place; omitted fields stay unchanged. |
 | `GET` | `/api/entries/{id}/revisions` | Read-only list of `{number, savedAt}`, newest first, including current. Use `?archived=true` for a History entry. |
 | `GET` | `/api/entries/{id}/revisions/{number}` | Read that version's entry JSON without marking it viewed. Same `archived` option. |

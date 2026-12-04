@@ -64,6 +64,29 @@ public sealed class Entry
 
     // --- Metadata (managed by the backend, not set by external tools) ---
 
+    /// <summary>Server-owned reviewer drafts, decisions and durable producer handoffs.</summary>
+    public WorkflowState? Workflow { get; set; }
+    // Transport notification hint only; never part of the persisted entry contract.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RefreshedExisting { get; internal set; }
+
+    internal Entry ContentEdition()
+    {
+        if (Workflow is null) return this;
+        var copy = (Entry)MemberwiseClone();
+        copy.Workflow = null;
+        return copy;
+    }
+
+    internal Entry WithCurrentSummary()
+    {
+        if (Workflow is not { } w) return this;
+        var copy = (Entry)MemberwiseClone();
+        copy.Workflow = new WorkflowState { Sequence=w.Sequence, Decisions=w.Decisions, Responses=w.Responses, Focus=w.Focus,
+            Summary=Services.WorkflowEngine.Summary(this) };
+        return copy;
+    }
+
     /// <summary>Content revision, starting at 1. Viewing, pinning and archiving are not edits.</summary>
     public int Revision { get; set; } = 1;
 

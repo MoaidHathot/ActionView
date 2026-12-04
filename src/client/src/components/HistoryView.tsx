@@ -5,6 +5,9 @@ import { api } from '../api/client';
 import { formatDistanceToNow } from '../utils/time';
 import { BlockRenderer } from './content-blocks/BlockRenderer';
 import { EntryVersions } from './EntryVersions';
+import { ReviewContext } from '../context/ReviewContext';
+import {entryLink,linkTarget} from '../utils/entryLinks';
+import {ResponseLedger} from './ResponseLedger';
 import { FilterBar } from './FilterBar';
 import { ViewBar } from './ViewBar';
 import { useViewBinding, type NewView } from '../hooks/useViews';
@@ -23,6 +26,19 @@ const PAGE_SIZE = 50;
 export function HistoryView({ views, createView, deleteView, defaultTagMode, replaceViews }: Props) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
+  const [linkError,setLinkError]=useState('');
+  useEffect(()=>{
+    const q=new URLSearchParams(location.search); const id=q.get('entry');let active=true;
+    if(id&&q.get('archived')==='1')api.getHistoryEntry(id,q.get('instance')).then(e=>{
+      if(!active)return;if(q.has('instance')&&q.get('instance')!==e.receivedAt)throw new Error('Different instance');setSelectedEntry(e);
+    }).catch(()=>{if(active)setLinkError('The linked archive entry is no longer available.');});
+    return ()=>{active=false;};
+  },[]);
+  useEffect(()=>{
+    if(!selectedEntry)return;
+    const path=linkTarget(selectedEntry).path;
+    if(path) document.getElementById(`block-${path.join('.')}`)?.scrollIntoView({block:'center'});
+  },[selectedEntry]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -100,7 +116,7 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, rep
               <div
                 key={entry.id}
                 className={`entry-list-item history-item ${selectedEntry?.id === entry.id ? 'selected' : ''}`}
-                onClick={() => setSelectedEntry(entry)}
+                onClick={() => {history.replaceState(null,'',entryLink(entry));setSelectedEntry(entry);setLinkError('');}}
               >
                 <div className="entry-list-item-indicator">
                   {entry.outcome?.success ? (
@@ -155,10 +171,11 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, rep
         )}
       </div>
 
+      {linkError && <p role="alert">{linkError}</p>}
       {selectedEntry && (
-        <div className="entry-detail history-detail" key={selectedEntry.id}>
+        <div className="entry-detail history-detail" key={`${selectedEntry.id}:${selectedEntry.receivedAt??''}`}>
           <div className="entry-detail-header">
-            <button className="back-to-list" onClick={() => setSelectedEntry(null)}><ArrowLeft size={14} /> Back to history</button>
+            <button className="back-to-list" onClick={() => {history.replaceState(null,'',location.pathname+'?archived=1');setSelectedEntry(null);}}><ArrowLeft size={14} /> Back to history</button>
             <h2>{selectedEntry.title}</h2>
             {selectedEntry.subtitle && (
               <p className="entry-detail-subtitle">{selectedEntry.subtitle}</p>
@@ -179,11 +196,14 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, rep
             )}
           </div>
           <EntryVersions entry={selectedEntry} />
-          <div className="entry-detail-content">
-            {selectedEntry.content.map((block, i) => (
-              <BlockRenderer key={i} block={block} entryId={selectedEntry.id} path={[i]} />
-            ))}
-          </div>
+          {selectedEntry.workflow && <ResponseLedger state={selectedEntry.workflow}/>}
+          <ReviewContext.Provider value={{entry:selectedEntry,targetPath:linkTarget(selectedEntry).path,targetItem:linkTarget(selectedEntry).item}}>
+            <div className="entry-detail-content">
+              {selectedEntry.content.map((block, i) => (
+                <div id={`block-${i}`} data-block-type={block.type} key={block.id??i}><BlockRenderer block={block} entryId={selectedEntry.id} path={[i]} /></div>
+              ))}
+            </div>
+          </ReviewContext.Provider>
         </div>
       )}
     </div>

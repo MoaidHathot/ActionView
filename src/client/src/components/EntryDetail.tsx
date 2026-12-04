@@ -1,21 +1,24 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { Archive, ArrowLeft, Trash2, X, Edit3, Pin, PinOff, Search, Download, Eye, History, Pencil } from 'lucide-react';
 import type { Entry, EntryFilters, ActionEvent, ContentBlock } from '../types';
-import type { UndoItem } from './UndoToast';
+import type { UndoItem } from '../utils/undoItem';
 import { BlockRenderer } from './content-blocks/BlockRenderer';
 import { ActionButton } from './ActionButton';
 import { ActivityPanel } from './ActivityPanel';
 import { EntryEditor } from './EntryEditor';
 import { EntryVersions } from './EntryVersions';
+import { ReviewContext } from '../context/ReviewContext';
+import { entryLink, linkTarget } from '../utils/entryLinks';
+import { ResponseLedger } from './ResponseLedger';
 import { EntryErrorBoundary } from './EntryErrorBoundary';
 import { BlockShell } from './BlockShell';
 import { EntrySearch } from './EntrySearch';
 import { api } from '../api/client';
-import { createUndoItem } from './UndoToast';
+import { createUndoItem } from '../utils/undoItem';
 import { useBlockUiState } from '../hooks/useBlockUiState';
 import { deriveMarkers } from '../utils/markers';
 import { expandRefs } from '../utils/refExpand';
-import { useActionJobs } from '../context/ActionJobsProvider';
+import { useActionJobs } from '../context/actionJobs';
 import { entryToMarkdown, entryToHtml, downloadFile } from '../utils/exportEntry';
 
 /** True when any block (at any depth) has been edited from the dashboard. */
@@ -24,6 +27,7 @@ function contentHasEdits(blocks: ContentBlock[] | undefined): boolean {
   for (const b of blocks) {
     if (b.edited) return true;
     if (contentHasEdits(b.content)) return true;
+    if (b.tabs?.some(tab => contentHasEdits(tab.content))) return true;
   }
   return false;
 }
@@ -112,11 +116,12 @@ export function EntryDetail({
     if (sawTerminal) void reloadHistory();
   }, [jobs, entry.id, entry.actions, entry.title, onUndoCreated, defaultUndoWindow, reloadHistory]);
 
-  // Deep-link anchor (#block-N): scroll once after first render.
+  const [target] = useState(()=>linkTarget(entry));
+  // Target paths also open containing sections/tabs on first render.
   useEffect(() => {
     const hash = window.location.hash;
-    if (!hash) return;
-    const id = hash.slice(1);
+    if (!hash && !target.path) return;
+    const id = target.path ? `block-${target.path.join('.')}` : hash.slice(1);
     requestAnimationFrame(() => {
       const el = document.getElementById(id);
       if (el) {
@@ -125,11 +130,11 @@ export function EntryDetail({
         setTimeout(() => el.classList.remove('block-shell-flash'), 1600);
       }
     });
-  }, [entry.id]);
+  }, [entry.id, target]);
 
   const handleAction = useCallback(async (actionIndex: number, parameters?: Record<string, string>) => {
     try {
-      const job = await api.executeAction(entry.id, actionIndex, parameters);
+      const job = await api.executeAction(entry.id, actionIndex, parameters,entry.revision,entry.receivedAt);
       upsert(job);
       void reloadHistory();
       return job;
@@ -137,11 +142,11 @@ export function EntryDetail({
       setActionResult({ success: false, message: String(err) });
       throw err;
     }
-  }, [entry.id, upsert, reloadHistory]);
+  }, [entry.id,entry.revision,entry.receivedAt, upsert, reloadHistory]);
 
   const handleBlockAction = useCallback(async (path: number[], actionIndex: number, parameters?: Record<string, string>) => {
     try {
-      const job = await api.executeSectionAction(entry.id, path, actionIndex, parameters);
+      const job = await api.executeSectionAction(entry.id, path, actionIndex, parameters,entry.revision,entry.receivedAt);
       upsert(job);
       void reloadHistory();
       return job;
@@ -149,7 +154,7 @@ export function EntryDetail({
       setActionResult({ success: false, message: String(err) });
       throw err;
     }
-  }, [entry.id, upsert, reloadHistory]);
+  }, [entry.id,entry.revision,entry.receivedAt, upsert, reloadHistory]);
 
   const handleDismiss = useCallback(async () => {
     try { await api.dismissEntry(entry.id); onDismiss(entry.id); }
@@ -189,7 +194,7 @@ export function EntryDetail({
   const orderedBlocks = useMemo<OrderedBlock[]>(() => {
     const all: OrderedBlock[] = entry.content.map((block, origIndex) => ({
       origIndex,
-      blockKey: String(origIndex),
+      blockKey: block.id ? `id:${block.id}` : String(origIndex),
       block,
     }));
     const pinnedItems: OrderedBlock[] = [];
@@ -323,39 +328,44 @@ export function EntryDetail({
           </div>
         )}
 
-        <div className="entry-detail-content" ref={contentRef}>
-          {orderedBlocks.map(({ origIndex, blockKey, block }) => {
-            const isPinned = pinned.has(blockKey);
-            const isHidden = hidden.has(blockKey);
-            const anchorId = `block-${origIndex}`;
-            return (
-              <BlockShell
-                key={origIndex}
-                blockKey={blockKey}
-                anchorId={anchorId}
-                pinned={isPinned}
-                hidden={isHidden}
-                blockType={block.type}
-                label={block.label ?? block.title}
-                onTogglePin={() => togglePinned(blockKey)}
-                onToggleHide={() => toggleHidden(blockKey)}
-              >
-                <EntryErrorBoundary label={`${block.type} block #${origIndex + 1}`}>
-                  <BlockRenderer
-                    block={block}
-                    entryId={entry.id}
-                    path={[origIndex]}
-                    blockKey={blockKey}
-                    onBlockAction={handleBlockAction}
-                    markers={markers}
-                    onEntryChanged={onEntryUpdated}
-                    expandRef={expandRef}
-                  />
-                </EntryErrorBoundary>
-              </BlockShell>
-            );
-          })}
-        </div>
+        {entry.workflow && <ResponseLedger state={entry.workflow}/>}
+        {target.id && !target.path && <p className="work-warning" role="status">The linked block is no longer in this version. Showing the current entry.</p>}
+        <ReviewContext.Provider value={{entry,update:onEntryUpdated,targetPath:target.path,targetItem:target.item}}>
+          <div className="entry-detail-content" ref={contentRef}>
+            {orderedBlocks.map(({ origIndex, blockKey, block }) => {
+              const isPinned = pinned.has(blockKey);
+              const isHidden = hidden.has(blockKey) && target.path?.[0] !== origIndex;
+              const anchorId = `block-${origIndex}`;
+              return (
+                <BlockShell
+                  key={blockKey}
+                  blockKey={blockKey}
+                  anchorId={anchorId}
+                  permalink={entryLink(entry,block,[origIndex])}
+                  pinned={isPinned}
+                  hidden={isHidden}
+                  blockType={block.type}
+                  label={block.label ?? block.title}
+                  onTogglePin={() => togglePinned(blockKey)}
+                  onToggleHide={() => toggleHidden(blockKey)}
+                >
+                  <EntryErrorBoundary label={`${block.type} block #${origIndex + 1}`}>
+                    <BlockRenderer
+                      block={block}
+                      entryId={entry.id}
+                      path={[origIndex]}
+                      blockKey={blockKey}
+                      onBlockAction={handleBlockAction}
+                      markers={markers}
+                      onEntryChanged={onEntryUpdated}
+                      expandRef={expandRef}
+                    />
+                  </EntryErrorBoundary>
+                </BlockShell>
+              );
+            })}
+          </div>
+        </ReviewContext.Provider>
       </div>
 
       {actionResult && (

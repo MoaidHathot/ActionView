@@ -35,13 +35,15 @@ public sealed class InboxWatcher : IDisposable
         };
 
         _watcher.Created += OnFileCreated;
+        _watcher.Renamed += OnFileCreated;
         _watcher.Error += OnWatcherError;
     }
 
     /// <summary>Start watching the inbox directory.</summary>
     public void Start()
     {
-        // First, process any files already in the inbox
+        // Subscribe first so an atomic rename during the initial scan cannot be missed.
+        _watcher.EnableRaisingEvents = true;
         var existing = _entryStore.ProcessInbox();
         if (existing.Count > 0)
         {
@@ -49,7 +51,6 @@ public sealed class InboxWatcher : IDisposable
             EntriesReceived?.Invoke(existing);
         }
 
-        _watcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching inbox directory: {Path}", _inboxPath);
     }
 
@@ -116,6 +117,7 @@ public sealed class InboxWatcher : IDisposable
     public void Dispose()
     {
         _watcher.Created -= OnFileCreated;
+        _watcher.Renamed -= OnFileCreated;
         _watcher.Error -= OnWatcherError;
         _watcher.Dispose();
     }

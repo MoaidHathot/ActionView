@@ -1,0 +1,14 @@
+{
+  "id": "pilot-pr-482", "type": "pr-workbench", "source": "review-producer",
+  "title": "Review the four proposed comments on PR #482", "tags": ["workflow-pilot", "code-review"],
+  "content": [{
+    "type": "reviewList", "id": "drafts", "label": "Draft comments", "submitLabel": "Post {count} comments",
+    "effect": "Publish only the checked comments to the PR through the review producer.",
+    "items": [
+      { "id": "draft-timeout", "title": "Cache.cs:18 · Timeout", "body": "Make the timeout configurable.", "detail": "A slow upstream can exceed the fixed timeout.", "diff": "@@ -1 +1 @@\n-Read();\n+Read(timeout: 10);" },
+      { "id": "draft-tests", "title": "CacheTests.cs:43 · Missing case", "body": "Add a test for a cancelled read." },
+      { "id": "draft-naming", "title": "Options.cs:11 · Naming", "body": "Rename this property for clarity." },
+      { "id": "draft-retry", "title": "Retry.cs:82 · Retry bound", "body": "Where is this retry bounded?", "detail": "Ask for the call site before deciding." }
+    ]
+  }]
+}

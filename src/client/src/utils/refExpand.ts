@@ -13,6 +13,7 @@ function findById(blocks: ContentBlock[] | undefined, id: string): ContentBlock 
     if (b.id === id) return b;
     const nested = findById(b.content, id);
     if (nested) return nested;
+    for (const tab of b.tabs ?? []) { const match=findById(tab.content,id); if(match) return match; }
   }
   return undefined;
 }

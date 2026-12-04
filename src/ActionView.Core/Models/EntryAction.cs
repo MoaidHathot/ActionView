@@ -15,6 +15,10 @@ public sealed class EntryAction
     /// <summary>Optional confirmation message shown before executing.</summary>
     public string? ConfirmMessage { get; set; }
 
+    /// <summary>Human-readable external or future-run effect shown before execution.</summary>
+    public string? Effect { get; set; }
+    public EvidenceStamp? Evidence { get; set; }
+
     /// <summary>The command to execute when the user clicks this action.</summary>
     public required ActionCommand Command { get; set; }
 

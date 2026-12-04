@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as signalR from '@microsoft/signalr';
 import type { Entry, ActionJob } from '../types';
 
@@ -27,7 +27,7 @@ export function useSignalR(callbacks: SignalRCallbacks) {
 
   // Store callbacks in ref to avoid reconnection on callback changes
   const callbacksRef = useRef(callbacks);
-  callbacksRef.current = callbacks;
+  useLayoutEffect(() => { callbacksRef.current = callbacks; }, [callbacks]);
 
   useEffect(() => {
     let disposed = false;

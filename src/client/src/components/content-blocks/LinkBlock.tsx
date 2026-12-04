@@ -58,7 +58,7 @@ export function LinkBlock({ block }: Props) {
 
 function LinkRow({ item }: { item: LinkItem }) {
   if (!item.url) return null;
-  const Icon = resolveIcon(item.icon, item.url);
+  const Icon = ICON_MAP[iconName(item.icon, item.url)] ?? ExternalLink;
   const label = item.label ?? item.url;
   return (
     <div className="block-link-row">
@@ -76,19 +76,18 @@ function LinkRow({ item }: { item: LinkItem }) {
   );
 }
 
-function resolveIcon(name: string | undefined, url: string) {
+function iconName(name: string | undefined, url: string): string {
   if (name) {
-    const named = ICON_MAP[name.toLowerCase()];
-    if (named) return named;
+    if (Object.hasOwn(ICON_MAP,name.toLowerCase())) return name.toLowerCase();
   }
   // Domain-based default: GitHub gets a code-fork icon, everything else gets ExternalLink.
   try {
     const host = new URL(url).hostname.toLowerCase();
-    if (host === 'github.com' || host.endsWith('.github.com')) return GitPullRequest;
+    if (host === 'github.com' || host.endsWith('.github.com')) return 'pr';
   } catch {
     /* not a URL we can parse */
   }
-  return ExternalLink;
+  return 'external';
 }
 
 const ICON_MAP: Record<string, typeof ExternalLink> = {

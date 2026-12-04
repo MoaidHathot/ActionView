@@ -10,6 +10,7 @@ public sealed class BlockEdit
 {
     /// <summary>The block's text before the first dashboard edit.</summary>
     public required string OriginalText { get; set; }
+    public string? PreviousSource { get; set; }
 
     /// <summary>When the block was first edited.</summary>
     public DateTimeOffset FirstEditedAt { get; set; } = DateTimeOffset.UtcNow;

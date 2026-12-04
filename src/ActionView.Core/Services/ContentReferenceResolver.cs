@@ -42,7 +42,7 @@ public sealed partial class ContentReferenceResolver
         if (string.Equals(key, "self", StringComparison.OrdinalIgnoreCase))
             return context.SelfBlock?.GetText();
 
-        var block = context.Entry is null ? null : FindById(context.Entry.Content, key);
+        var block = WorkflowEngine.Blocks(context.Entry?.Content).FirstOrDefault(b => b.Id == key);
         return block?.GetText();
     }
 
@@ -60,19 +60,6 @@ public sealed partial class ContentReferenceResolver
             "tags" => string.Join(", ", entry.Tags),
             _ => null,
         };
-    }
-
-    private static ContentBlock? FindById(IEnumerable<ContentBlock>? blocks, string id)
-    {
-        if (blocks is null) return null;
-        foreach (var block in blocks)
-        {
-            if (string.Equals(block.Id, id, StringComparison.Ordinal))
-                return block;
-            var nested = FindById(block.Children, id);
-            if (nested is not null) return nested;
-        }
-        return null;
     }
 
     // Keys allow hyphens so GUID-style block ids (e.g. a PR comment draft id) work.

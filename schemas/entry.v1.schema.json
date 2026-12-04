@@ -91,10 +91,14 @@
     "contentBlock": {
       "type": "object",
       "required": ["type"],
+      "allOf": [
+        {"if":{"properties":{"type":{"const":"question"}}},"then":{"required":["id","fields"],"properties":{"id":{"$ref":"#/$defs/stableId"}}}},
+        {"if":{"properties":{"type":{"const":"reviewList"}}},"then":{"required":["id","items"],"properties":{"id":{"$ref":"#/$defs/stableId"}}}}
+      ],
       "properties": {
         "type": {
           "type": "string",
-          "description": "Block type that determines rendering. Built-in types: markdown, code, json, table, keyValue, link, section, divider, alert, image, diff, video, gallery, timeline, tabs, stat, file, chart, diagram, beforeAfter. Custom types are rendered by plugins."
+          "description": "Block type that determines rendering. Includes question (typed human response) and reviewList (per-item review and handoff)."
         },
         "id": {
           "type": "string",
@@ -104,6 +108,11 @@
           "type": "boolean",
           "description": "When true, the dashboard shows an inline editor for this block's text. Edits persist to the entry (capturing the original for diff/revert) and can be referenced from action commands via {{content.self}} / {{content.ID}} — so an edited comment flows into the action that uses it."
         },
+        "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/questionField" } },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/reviewItem" } },
+        "effect": { "type": "string", "description": "Reviewer-facing description of what submitting changes." },
+        "submitLabel": { "type": "string", "description": "Submit button label; {count} expands to the number of ready items." },
+        "evidence": { "$ref": "#/$defs/evidence" },
         "label": {
           "type": "string",
           "description": "Optional label/heading for the block."
@@ -340,6 +349,20 @@
         }
       }
     },
+    "stableId": { "type":"string", "pattern":"^[A-Za-z0-9_-]{1,128}$" },
+    "evidence": {
+      "type":"object", "required":["source","observedAt"],
+      "properties": {"source":{"type":"string","minLength":1},"observedAt":{"type":"string","format":"date-time"},"freshForSeconds":{"type":"integer","minimum":1},"requireFresh":{"type":"boolean"},"url":{"type":"string"}},
+      "if":{"properties":{"requireFresh":{"const":true}},"required":["requireFresh"]},"then":{"required":["freshForSeconds"]}
+    },
+    "questionField": {
+      "type":"object","required":["name","label"],
+      "properties":{"name":{"$ref":"#/$defs/stableId"},"label":{"type":"string","minLength":1},"type":{"enum":["text","multiline","boolean","number","select","multiSelect"]},"required":{"type":"boolean"},"options":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string"}},"when":{"type":"object","required":["field","equalsValue"],"properties":{"field":{"type":"string"},"equalsValue":{"type":"string"}}}}
+    },
+    "reviewItem": {
+      "type":"object","required":["id","title","body"],
+      "properties":{"id":{"$ref":"#/$defs/stableId"},"title":{"type":"string","minLength":1},"body":{"type":"string"},"detail":{"type":"string"},"diff":{"type":"string"},"effect":{"type":"string"},"evidence":{"$ref":"#/$defs/evidence"}}
+    },
     "richCell": {
       "description": "A table cell or keyValue value. Either a plain string or a typed object.",
       "oneOf": [
@@ -453,6 +476,8 @@
           "type": "string",
           "description": "Confirmation message shown before executing. With parameters, displayed above the input form."
         },
+        "effect": { "type":"string", "description":"What this action changes (tracker, external system or future runs)." },
+        "evidence": { "$ref":"#/$defs/evidence" },
         "command": { "$ref": "#/$defs/actionCommand" },
         "parameters": {
           "type": "array",

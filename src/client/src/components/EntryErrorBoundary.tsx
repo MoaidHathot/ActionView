@@ -30,7 +30,6 @@ export class EntryErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: ErrorInfo) {
     // Surface the failure to the console so the consuming developer
     // can investigate; the UI shows a friendly summary.
-    // eslint-disable-next-line no-console
     console.error('[ActionView] Block render failed', error, info);
   }
 

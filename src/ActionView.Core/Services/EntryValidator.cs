@@ -122,8 +122,9 @@ public sealed class EntryValidator
         {
             effectiveStrict = effectiveStrict || (_normalizer?.IsStrictType(entry.Type) ?? false);
 
-            var findings = _normalizer?.Normalize(entry) ?? [];
-            result.Warnings.AddRange(findings);
+            if (WorkflowEngine.Check(entry) is { } reason)
+                result.Errors.Add(new ValidationDiagnostic { Path = "/content", Code = "workflow.definition", Message = reason });
+            else result.Warnings.AddRange(_normalizer?.Normalize(entry) ?? []);
 
             if (options.IncludeNormalized)
                 result.Normalized = entry;

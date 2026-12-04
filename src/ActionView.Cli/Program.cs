@@ -116,6 +116,10 @@ var addStrictOption = new Option<bool>(
     "--strict",
     "With --wait, also treat warnings (e.g. a missing required content block) as failures");
 addCommand.AddOption(addStrictOption);
+var submissionOption = new Option<Guid?>("--submission-id", "Idempotency key (UUID); output a machine-readable delivery receipt");
+var deliveryWait = new Option<int?>("--wait-for-ingest", "Wait 1–300 seconds for confirmed ingestion; timeout leaves the submission queued");
+addCommand.AddOption(submissionOption);
+addCommand.AddOption(deliveryWait);
 
 addCommand.SetHandler((InvocationContext ctx) =>
 {
@@ -131,7 +135,6 @@ addCommand.SetHandler((InvocationContext ctx) =>
     var strict = ctx.ParseResult.GetValueForOption(addStrictOption);
 
     string json;
-    string sourceName;
 
     // --file - means read from stdin explicitly
     if (file is not null && file.Name == "-")
@@ -144,7 +147,6 @@ addCommand.SetHandler((InvocationContext ctx) =>
             return;
         }
         json = stdinContent;
-        sourceName = "stdin.json";
     }
     else if (file is not null && inlineJson is not null)
     {
@@ -161,12 +163,10 @@ addCommand.SetHandler((InvocationContext ctx) =>
             return;
         }
         json = File.ReadAllText(file.FullName);
-        sourceName = Path.GetFileName(file.Name);
     }
     else if (inlineJson is not null)
     {
         json = inlineJson;
-        sourceName = "inline.json";
     }
     else
     {
@@ -175,7 +175,6 @@ addCommand.SetHandler((InvocationContext ctx) =>
         if (!string.IsNullOrWhiteSpace(stdinContent))
         {
             json = stdinContent;
-            sourceName = "stdin.json";
         }
         else
         {
@@ -237,7 +236,6 @@ addCommand.SetHandler((InvocationContext ctx) =>
     }
 
     var config = ConfigLoader.Load(configPath);
-    var inboxDir = Path.Combine(config.DataDirectory, "inbox");
 
     // --wait / --strict: validate synchronously and fail fast with a precise, structured
     // report before touching the inbox (runs before deserialization so schema problems such
@@ -288,9 +286,27 @@ addCommand.SetHandler((InvocationContext ctx) =>
         return;
     }
 
-    var destName = $"{DateTimeOffset.UtcNow:yyyyMMddHHmmss}_{sourceName}";
-    var destPath = Path.Combine(inboxDir, destName);
-    File.WriteAllText(destPath, json);
+    var submissionId = ctx.ParseResult.GetValueForOption(submissionOption);
+    var seconds = ctx.ParseResult.GetValueForOption(deliveryWait);
+    if (seconds is < 1 or > 300) { Console.Error.WriteLine("--wait-for-ingest must be 1–300 seconds."); ctx.ExitCode = 1; return; }
+    if (submissionId.HasValue || seconds.HasValue)
+    {
+        try
+        {
+            var receipt = SubmissionQueue.Enqueue(config.DataDirectory, submissionId ?? Guid.NewGuid(), json);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (seconds.HasValue && receipt.Status is ("queued" or "committing") && timer.Elapsed < TimeSpan.FromSeconds(seconds.Value))
+            {
+                Thread.Sleep(100);
+                receipt = SubmissionQueue.Get(config.DataDirectory, receipt.SubmissionId) ?? receipt;
+            }
+            Console.WriteLine(JsonSerializer.Serialize(receipt, jsonWriteOptions));
+            ctx.ExitCode = receipt.Status is "rejected" or "unknown" ? 1 : seconds.HasValue && receipt.Status != "accepted" ? 2 : 0;
+        }
+        catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); ctx.ExitCode = 1; }
+        return;
+    }
+    var destName = SubmissionQueue.Drop(config.DataDirectory, json);
 
     Console.WriteLine($"Added to inbox: {destName}");
     Console.WriteLine($"  Title:    {entry.Title}");
@@ -300,6 +316,45 @@ addCommand.SetHandler((InvocationContext ctx) =>
 });
 
 rootCommand.AddCommand(addCommand);
+
+var receiptCommand = new Command("receipt", "Read a submission-specific delivery receipt");
+var receiptId = new Argument<Guid>("submission-id");
+receiptCommand.AddArgument(receiptId);
+receiptCommand.SetHandler((InvocationContext ctx) =>
+{
+    var config = ConfigLoader.Load(ctx.ParseResult.GetValueForOption(configOption));
+    var receipt = SubmissionQueue.Get(config.DataDirectory, ctx.ParseResult.GetValueForArgument(receiptId));
+    Console.WriteLine(JsonSerializer.Serialize(receipt, jsonWriteOptions));
+    if (receipt is null) ctx.ExitCode = 1;
+});
+rootCommand.AddCommand(receiptCommand);
+
+var workflowCommand = new Command("workflow", "Read durable human responses and their receipts as JSON (does not mark viewed)");
+var workflowId = new Argument<string>("entry-id");
+var workflowArchived = new Option<bool>("--archived");
+var workflowInstance = new Option<DateTimeOffset?>("--instance", "Read a particular delivered entry instance by its receivedAt timestamp");
+var responseWait = new Option<int?>("--wait-for-response", "Wait up to 1–300 seconds for queued human input (exit 2 on timeout)");
+workflowCommand.AddOption(responseWait);
+workflowCommand.AddOption(workflowInstance);
+workflowCommand.AddArgument(workflowId); workflowCommand.AddOption(workflowArchived);
+workflowCommand.SetHandler((InvocationContext ctx) =>
+{
+    var config = ConfigLoader.Load(ctx.ParseResult.GetValueForOption(configOption));
+    using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance, loadActiveCache: false);
+    var seconds=ctx.ParseResult.GetValueForOption(responseWait);
+    if(seconds is <1 or >300){Console.Error.WriteLine("--wait-for-response must be 1–300 seconds.");ctx.ExitCode=1;return;}
+    var id=ctx.ParseResult.GetValueForArgument(workflowId);
+    var archived=ctx.ParseResult.GetValueForOption(workflowArchived);
+    var instance=ctx.ParseResult.GetValueForOption(workflowInstance);
+    var timer=System.Diagnostics.Stopwatch.StartNew();
+    var state=store.ReadWorkflow(id,archived,instance);
+    while(seconds.HasValue && state?.Responses.Any(r=>r.Status=="queued")!=true && timer.Elapsed<TimeSpan.FromSeconds(seconds.Value))
+    { Thread.Sleep(150);state=store.ReadWorkflow(id,archived,instance); }
+    Console.WriteLine(JsonSerializer.Serialize(state, jsonWriteOptions));
+    if(seconds.HasValue && state?.Responses.Any(r=>r.Status=="queued")!=true) ctx.ExitCode=2;
+    else if (state is null) ctx.ExitCode = 1;
+});
+rootCommand.AddCommand(workflowCommand);
 
 // ================================================================
 // list command
@@ -314,6 +369,8 @@ var tagModeFilter = new Option<string?>("--tag-mode", "Tag match mode: any (OR) 
 var sortOption = new Option<string?>("--sort", "Sort field: created, priority, severity, title");
 var dirOption = new Option<string?>("--dir", "Sort direction: asc or desc");
 var viewOption = new Option<string?>("--view", "Apply a saved view by id or name");
+var laneOption = new Option<string?>("--lane", "Workflow lane: input, ready, waiting, attention or done");
+listCommand.AddOption(laneOption);
 listCommand.AddOption(typeFilter);
 listCommand.AddOption(severityFilter);
 listCommand.AddOption(sourceFilter);
@@ -367,6 +424,7 @@ listCommand.SetHandler((InvocationContext ctx) =>
     var criteria = EntryFiltering.ResolveCriteria(
         config.Views, config.TagMatchMode, view,
         type, severity, source, tags, tagMode, search);
+    criteria.Lane=ctx.ParseResult.GetValueForOption(laneOption);
 
     var results = EntryQuery.RunActive(
         entries, criteria,

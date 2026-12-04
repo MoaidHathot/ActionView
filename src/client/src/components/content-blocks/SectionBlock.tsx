@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useContext } from 'react';
+import { ReviewContext } from '../../context/ReviewContext';
 import { ChevronRight, Check, AlertTriangle } from 'lucide-react';
 import type { ContentBlock, Entry, ActionJob } from '../../types';
 import type { DerivedMarkers } from '../../utils/markers';
@@ -33,8 +34,10 @@ interface Props {
  */
 export function SectionBlock({ block, entryId, path, onBlockAction, markers, onEntryChanged, expandRef }: Props) {
   const pathId = path.join('-');
-  const storageKey = `actionview.section-collapsed.${entryId}.${pathId}`;
+  const storageKey = `actionview.section-collapsed.${entryId}.${block.id ? `id:${block.id}` : pathId}`;
+  const target = useContext(ReviewContext)?.targetPath;
   const initial = (() => {
+    if (target && target.length > path.length && path.every((n,i)=>target[i]===n)) return true;
     try {
       const stored = localStorage.getItem(storageKey);
       if (stored === '0') return true;       // explicit "open"
@@ -84,7 +87,7 @@ export function SectionBlock({ block, entryId, path, onBlockAction, markers, onE
       <div className="section-content-wrap" hidden={!expanded}>
         <div className="section-content">
           {block.content?.map((child, i) => (
-            <EntryErrorBoundary key={i} label={`section block #${i + 1}`}>
+            <EntryErrorBoundary key={child.id ?? i} label={`section block #${i + 1}`}>
               <BlockRenderer
                 block={child}
                 entryId={entryId}
@@ -102,6 +105,7 @@ export function SectionBlock({ block, entryId, path, onBlockAction, markers, onE
                 <ActionButton
                   key={actionIdx}
                   action={action}
+                  ownerEvidence={block.evidence}
                   draftKey={`${entryId}.b${pathId}.${actionIdx}`}
                   marker={marker && marker.label === action.label ? marker : undefined}
                   disabled={!canAct}

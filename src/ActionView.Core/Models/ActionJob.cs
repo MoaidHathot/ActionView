@@ -12,6 +12,8 @@ public sealed class ActionJob
 
     public required string EntryId { get; set; }
     public string? EntryTitle { get; set; }
+    public int? EntryRevision { get; set; }
+    public DateTimeOffset? EntryInstance { get; set; }
 
     public required string ActionLabel { get; set; }
     public ActionStyle ActionStyle { get; set; } = ActionStyle.Default;

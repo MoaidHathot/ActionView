@@ -118,6 +118,13 @@ else
 }
 
 // Map endpoints
+app.Use(async (context, next) =>
+{
+    try { await next(); }
+    catch (WorkflowException ex) when (!context.Response.HasStarted)
+    { context.Response.StatusCode = ex.Status; await context.Response.WriteAsJsonAsync(new { error = ex.Message }); }
+});
+app.MapWorkflowEndpoints();
 app.MapEntryEndpoints();
 app.MapHistoryEndpoints();
 app.MapStatsEndpoints();
@@ -156,8 +163,13 @@ var toastNotifier = app.Services.GetRequiredService<ToastNotifier>();
 
 inboxWatcher.EntriesReceived += entries =>
 {
-    _ = hubContext.Clients.All.EntriesAdded(entries);
-    toastNotifier.NotifyEntries(entries);
+    var added = entries.Where(e=>!e.RefreshedExisting).ToList();
+    if (added.Count > 0)
+    {
+        _ = hubContext.Clients.All.EntriesAdded(added);
+        toastNotifier.NotifyEntries(added);
+    }
+    foreach (var e in entries.Where(e=>e.RefreshedExisting)) _ = hubContext.Clients.All.EntryUpdated(e);
 };
 
 // Watch active directory for external changes (e.g. CLI deletes)
@@ -216,13 +228,12 @@ jobRunner.JobFinished += job =>
                     Action = job.ActionLabel,
                     Success = true,
                     ResultMessage = job.Message,
-                });
+                },job.EntryRevision,job.EntryInstance);
                 if (archived is not null)
                     _ = hubContext.Clients.All.EntryArchived(archived);
                 break;
             case PostActionBehavior.Delete:
-                entryStore.DeleteEntry(job.EntryId);
-                _ = hubContext.Clients.All.EntryDeleted(job.EntryId);
+                if(entryStore.DeleteEntry(job.EntryId,job.EntryRevision,job.EntryInstance)) _ = hubContext.Clients.All.EntryDeleted(job.EntryId);
                 break;
             case PostActionBehavior.Keep:
                 break;

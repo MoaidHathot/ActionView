@@ -32,7 +32,7 @@ export function TimelineBlock({ block }: Props) {
 
 function TimelineRow({ event, isLast }: { event: TimelineEvent; isLast: boolean }) {
   const level = event.level ?? 'info';
-  const Icon = pickIcon(level);
+  const Icon = icons[level] ?? Circle;
   return (
     <li className={`timeline-event timeline-event-${level}`}>
       <div className="timeline-marker">
@@ -54,12 +54,4 @@ function TimelineRow({ event, isLast }: { event: TimelineEvent; isLast: boolean 
   );
 }
 
-function pickIcon(level: AlertLevel) {
-  switch (level) {
-    case 'warning': return AlertTriangle;
-    case 'error':   return AlertCircle;
-    case 'success': return CheckCircle;
-    case 'info':    return Info;
-    default:        return Circle;
-  }
-}
+const icons:Record<AlertLevel,typeof Info>={warning:AlertTriangle,error:AlertCircle,success:CheckCircle,info:Info};

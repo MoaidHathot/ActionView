@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type SetStateAction } from 'react';
 import { Activity, Clock, FileText, Wifi, WifiOff, ListChecks, Sun, Moon, X } from 'lucide-react';
 import type { Entry, DashboardStats, EntryFilters, SortOption, ClientConfig, ViewCounts } from './types';
-import type { UndoItem } from './components/UndoToast';
+import type { UndoItem } from './utils/undoItem';
 import { api } from './api/client';
 import { useSignalR } from './hooks/useSignalR';
-import { useActionJobs } from './context/ActionJobsProvider';
+import { useActionJobs } from './context/actionJobs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import type { KeyboardShortcut } from './hooks/useKeyboardShortcuts';
 import { useTheme } from './hooks/useTheme';
 import { EntryList } from './components/EntryList';
 import { EntryDetail } from './components/EntryDetail';
+import {entryLink} from './utils/entryLinks';
+import {latestEntry} from './utils/currentEntry';
 import { HistoryView } from './components/HistoryView';
 import { TemplatesView } from './components/TemplatesView';
 import { FilterBar } from './components/FilterBar';
@@ -17,7 +19,8 @@ import { ViewBar } from './components/ViewBar';
 import { useViews, useViewBinding } from './hooks/useViews';
 import { BatchActionBar, type BatchFeedback } from './components/BatchActionBar';
 import { ShortcutHelp } from './components/ShortcutHelp';
-import { ToastContainer, useToasts } from './components/ToastContainer';
+import { ToastContainer } from './components/ToastContainer';
+import { useToasts } from './hooks/useToasts';
 import { UndoToastContainer } from './components/UndoToast';
 import 'katex/dist/katex.min.css';
 import './App.css';
@@ -27,7 +30,11 @@ type View = 'active' | 'history' | 'templates';
 const DEFAULT_UNDO_WINDOW = 10;
 
 export default function App() {
-  const [view, setView] = useState<View>('active');
+  const [view, setView] = useState<View>(()=>{
+    const q=new URLSearchParams(location.search);
+    return q.get('archived')==='1'?'history':q.get('view')==='templates'?'templates':'active';
+  });
+  const [linkError,setLinkError]=useState('');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -50,6 +57,20 @@ export default function App() {
   const [reloadGeneration, setReloadGeneration] = useState(0);
   const activeRequest = useRef<AbortController | null>(null);
   const detailRequest = useRef(0);
+  useEffect(()=>{
+    const q=new URLSearchParams(location.search); const id=q.get('entry');
+    if(!id || q.get('archived')==='1')return;
+    const n=++detailRequest.current;let active=true;
+    api.getEntry(id,q.get('instance')).then(e=>{if(!active||n!==detailRequest.current)return;
+      if(q.has('instance') && q.get('instance')!==e.receivedAt)throw new Error('Different entry instance');
+      setSelectedEntry(e);
+    }).catch(async()=>{
+      try {const archived=await api.getHistoryEntry(id,q.get('instance'));if(!active||n!==detailRequest.current)return;
+        if(q.has('instance') && q.get('instance')!==archived.receivedAt)throw new Error('Different instance');
+        const url=new URL(location.href);url.searchParams.set('archived','1');history.replaceState(null,'',url);setView('history');
+      }catch{if(active&&n===detailRequest.current)setLinkError('The linked entry is no longer available.');}
+    });return ()=>{active=false;};
+  },[]);
   const scope = JSON.stringify([filters, sort]);
   const ready = loadedScope === scope && !loadError;
   const setFilters = useCallback((next: SetStateAction<EntryFilters>) => {
@@ -58,6 +79,8 @@ export default function App() {
     setSelectedIds(new Set());
     setBatchFeedback(null);
     setLoadError(false);
+    setSelectedEntry(null);
+    if(new URLSearchParams(location.search).has('entry'))history.replaceState(null,'',location.pathname);
     setFilterState(next);
   }, []);
 
@@ -90,7 +113,10 @@ export default function App() {
       setLoadError(false);
       const ids = new Set(entriesData.map(e => e.id));
       setSelectedIds(prev => new Set([...prev].filter(id => ids.has(id))));
-      setSelectedEntry(prev => prev ? entriesData.find(e => e.id === prev.id) ?? null : null);
+      setSelectedEntry(prev => {
+        if(!prev)return null;const fresh=entriesData.find(e=>e.id===prev.id);
+        return fresh?latestEntry(prev,fresh):(filters.lane && prev.workflow ? prev : null);
+      });
     } catch (err) {
       if (request.signal.aborted) return;
       setLoadError(true);
@@ -154,7 +180,7 @@ export default function App() {
       setSelectedIds(prev => { const next = new Set(prev); next.delete(updatedEntry.id); return next; });
       void loadEntries();
       if (selectedEntry?.id === updatedEntry.id) {
-        setSelectedEntry(updatedEntry);
+        setSelectedEntry(prev=>prev?.id===updatedEntry.id?latestEntry(prev,updatedEntry):prev);
       }
     },
     onConfigChanged: () => {
@@ -183,6 +209,9 @@ export default function App() {
     try {
       const fullEntry = await api.getEntry(entry.id);
       if (request !== detailRequest.current) return;
+      const laneTarget=filters.lane?fullEntry.workflow?.summary.nextByLane?.[filters.lane]:null;
+      const dest=new URL(entryLink(fullEntry));if(laneTarget){const [block,item]=laneTarget.split('/');dest.searchParams.set('block',block);if(item)dest.searchParams.set('item',item);}
+      history.replaceState(null,'',dest);setLinkError('');
       setSelectedEntry(fullEntry);
       setEntries((prev) => prev.map((e) => (e.id === fullEntry.id ? fullEntry : e)));
       if (entry.status === 'pending') {
@@ -191,7 +220,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to load entry:', err);
     }
-  }, []);
+  }, [filters.lane]);
 
   const handleDismiss = useCallback((id: string) => {
     // If the dismissed entry was the currently-selected one, auto-advance
@@ -238,8 +267,8 @@ export default function App() {
   }, []);
 
   const handleEntryUpdated = useCallback((updated: Entry) => {
-    setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
-    setSelectedEntry(updated);
+    setEntries((prev) => prev.map((e) => (e.id === updated.id ? latestEntry(e,updated) : e)));
+    setSelectedEntry(prev => prev?.id === updated.id ? latestEntry(prev,updated) : prev);
   }, []);
 
   // --- Batch selection ---
@@ -266,9 +295,14 @@ export default function App() {
     setSelectionMode(false);
   }, []);
 
+  const navigate = useCallback((next:View) => {
+    const url=next==='active' && selectedEntry ? entryLink(selectedEntry) : location.pathname + (next==='history'?'?archived=1':next==='templates'?'?view=templates':'');
+    history.replaceState(null,'',url);setView(next);setLinkError('');
+  },[selectedEntry]);
+
   const handleBatchComplete = useCallback((feedback: BatchFeedback) => {
     setBatchFeedback(feedback);
-    const retryIds = new Set(feedback.failures.map(f => f.id));
+    const retryIds = new Set(feedback.failures.filter(f=>f.retrySafe!==false).map(f => f.id));
     // Keep only failures that are still selected in the current filter. Never reselect
     // entries that disappeared, were unchecked, or belonged to a previous filter.
     setSelectedIds(prev => new Set([...prev].filter(id => retryIds.has(id))));
@@ -284,6 +318,9 @@ export default function App() {
     const first = labelSets[0];
     return [...first].filter((label) => labelSets.every((s) => s.has(label)));
   }, [selectedRows]);
+  const actionEffects = useMemo(() => Object.fromEntries(commonActions.map(label => [label,
+    [...new Set(selectedRows.flatMap(e => e.actions.filter(a => a.label === label).map(a => a.effect).filter(Boolean)))].join('\n')
+  ])), [commonActions,selectedRows]);
 
   // --- Undo ---
   const handleUndoCreated = useCallback((item: UndoItem) => {
@@ -348,9 +385,9 @@ export default function App() {
           return !prev;
         });
       }},
-      { key: '1', label: '1', description: 'Switch to Active view', handler: () => setView('active') },
-      { key: '2', label: '2', description: 'Switch to History view', handler: () => setView('history') },
-      { key: '3', label: '3', description: 'Switch to Templates view', handler: () => setView('templates') },
+      { key: '1', label: '1', description: 'Switch to Active view', handler: () => navigate('active') },
+      { key: '2', label: '2', description: 'Switch to History view', handler: () => navigate('history') },
+      { key: '3', label: '3', description: 'Switch to Templates view', handler: () => navigate('templates') },
       {
         key: '?', label: '?', description: 'Show keyboard shortcuts',
         handler: () => setShowShortcuts((prev) => !prev),
@@ -361,14 +398,14 @@ export default function App() {
         handler: () => {
           if (showShortcuts) { setShowShortcuts(false); return; }
           if (selectionMode) { handleClearSelection(); return; }
-          if (selectedEntry) { setSelectedEntry(null); return; }
+          if (selectedEntry) { history.replaceState(null,'',location.pathname);setSelectedEntry(null); return; }
         },
       },
     ],
     [
       currentIndex, selectByIndex, selectedEntry, selectionMode, ready, entries,
       handleDismissById, handleEntryUpdated, handleToggleSelect, handleClearSelection,
-      showShortcuts,
+      showShortcuts,navigate,
     ],
   );
 
@@ -393,7 +430,7 @@ export default function App() {
         <div className="app-nav">
           <button
             className={`nav-btn ${view === 'active' ? 'active' : ''}`}
-            onClick={() => setView('active')}
+            onClick={() => navigate('active')}
           >
             <Activity size={14} />
             Active
@@ -401,14 +438,14 @@ export default function App() {
           </button>
           <button
             className={`nav-btn ${view === 'history' ? 'active' : ''}`}
-            onClick={() => setView('history')}
+            onClick={() => navigate('history')}
           >
             <Clock size={14} />
             History
           </button>
           <button
             className={`nav-btn ${view === 'templates' ? 'active' : ''}`}
-            onClick={() => setView('templates')}
+            onClick={() => navigate('templates')}
           >
             <FileText size={14} />
             Templates
@@ -458,6 +495,10 @@ export default function App() {
                 onSortChange={setSort}
               />
               <div className="queue-tools">
+                <select className="filter-select" aria-label="Whose turn" value={filters.lane??''} onChange={e=>setFilters(p=>({...p,lane:e.target.value||undefined}))}>
+                  <option value="">All work</option><option value="input">Needs my input</option><option value="waiting">Waiting on producer</option>
+                  <option value="ready">Ready to submit</option><option value="attention">Needs attention</option><option value="done">Completed work</option>
+                </select>
                 <span>{ready ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}` : loadError ? 'Unavailable' : 'Filtering…'}</span>
                 {selectionMode && ready && entries.length > 0 && <button className="select-all-btn" onClick={() => toggleSet(entries.map(e => e.id))}>
                   {selectedRows.length === entries.length ? 'Deselect all' : entries.length === 1 ? 'Select 1 match' : `Select all ${entries.length} matches`}
@@ -469,6 +510,7 @@ export default function App() {
               </div>
               {batchFeedback && <div className="batch-message">
                 <span role="status">{batchFeedback.message}</span>
+                {batchFeedback.batchId && <a href={`/api/batches/${batchFeedback.batchId}`} target="_blank" rel="noreferrer">Per-entry receipt</a>}
                 <button className="icon-btn" aria-label="Dismiss batch result" onClick={() => setBatchFeedback(null)}><X size={12} /></button>
                 {batchFeedback.failures.length > 0 && <details className="batch-failures">
                   <summary>Why entries failed</summary>
@@ -479,6 +521,7 @@ export default function App() {
                 <BatchActionBar
                   ids={selectedRows.map(e => e.id)}
                   commonActions={commonActions}
+                  effects={actionEffects}
                   onComplete={handleBatchComplete}
                 />
               )}
@@ -503,9 +546,9 @@ export default function App() {
             <div className="panel-right">
               {selectedEntry ? (
                 <EntryDetail
-                  key={selectedEntry.id}
+                  key={`${selectedEntry.id}:${selectedEntry.receivedAt??''}`}
                   entry={selectedEntry}
-                  onBack={() => setSelectedEntry(null)}
+                  onBack={() => {history.replaceState(null,'',location.pathname);setSelectedEntry(null);}}
                   onFilter={criteria => { setFilters(prev => ({ ...prev, ...criteria })); setSelectedEntry(null); }}
                   onDismiss={handleDismiss}
                   onDelete={handleDelete}
@@ -516,7 +559,7 @@ export default function App() {
               ) : (
                 <div className="no-selection">
                   <Activity size={48} strokeWidth={1} />
-                  <p>Select an entry to review</p>
+                  <p>{linkError||'Select an entry to review'}</p>
                   <p className="subtle">Press <kbd>?</kbd> for keyboard shortcuts</p>
                 </div>
               )}

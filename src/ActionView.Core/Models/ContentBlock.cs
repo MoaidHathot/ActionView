@@ -46,6 +46,12 @@ public sealed class ContentBlock
     /// <summary>Optional label/heading for the block.</summary>
     public string? Label { get; set; }
 
+    public List<QuestionField>? Fields { get; set; }
+    public List<ReviewItem>? Items { get; set; }
+    public string? SubmitLabel { get; set; }
+    public string? Effect { get; set; }
+    public EvidenceStamp? Evidence { get; set; }
+
     /// <summary>
     /// The primary content. Interpretation depends on Type:
     /// - markdown: the markdown string
@@ -394,7 +400,9 @@ public enum ContentBlockType
     File,
     Chart,
     Diagram,
-    BeforeAfter
+    BeforeAfter,
+    Question,
+    ReviewList
 }
 
 public enum AlertLevel

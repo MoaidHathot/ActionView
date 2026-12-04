@@ -7,6 +7,7 @@ interface Props {
   blockKey: string;
   /** Anchor id used by deep-links and the in-entry search. */
   anchorId: string;
+  permalink: string;
   /** Whether the block is pinned (renders inline indicator + flips pin icon). */
   pinned: boolean;
   /** Whether the block is hidden (renders a stub the user can click to restore). */
@@ -33,7 +34,7 @@ interface Props {
  * stub the user can click to restore it.
  */
 export function BlockShell({
-  blockKey, anchorId, pinned, hidden, blockType, label, onTogglePin, onToggleHide, children,
+  blockKey, anchorId, permalink, pinned, hidden, blockType, label, onTogglePin, onToggleHide, children,
 }: Props) {
   const { copy, copied } = useCopyToClipboard();
   const menu = useRef<HTMLDetailsElement>(null);
@@ -55,8 +56,7 @@ export function BlockShell({
   }
 
   const copyLink = () => {
-    const url = `${window.location.origin}${window.location.pathname}${window.location.search}#${anchorId}`;
-    void copy(url);
+    void copy(permalink);
   };
 
   return (

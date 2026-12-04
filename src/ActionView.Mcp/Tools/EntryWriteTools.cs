@@ -10,6 +10,14 @@ namespace ActionView.Mcp.Tools;
 [McpServerToolType]
 public sealed class EntryWriteTools
 {
+    [McpServerTool(Name = "report_workflow_response"), Description("Producer handoff. Claim a queued response exactly once before performing work, then report launched, succeeded, failed or unknown. A duplicate claim must not execute. For a clarification, succeed with the reply as message.")]
+    public static string ReportResponse(EntryStore entryStore, JsonSerializerOptions jsonOptions, string id, Guid responseId, string status,
+        string? message = null, string? externalRef = null, bool retrySafe = false, DateTimeOffset? instance = null)
+    {
+        try { var e = entryStore.ReportResponse(id, responseId, new(status,message,externalRef,retrySafe),instance);
+            return JsonSerializer.Serialize(e?.Workflow?.Responses.Find(r=>r.Id==responseId), jsonOptions); }
+        catch (WorkflowException ex) { return JsonSerializer.Serialize(new { error=ex.Message, code=ex.Status },jsonOptions); }
+    }
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -180,7 +188,7 @@ public sealed class EntryWriteTools
             if (update.Content is not null) { e.Content = update.Content; fieldsUpdated.Add("content"); }
             if (update.Actions is not null) { e.Actions = update.Actions; fieldsUpdated.Add("actions"); }
             if (update.Priority.HasValue) { e.Priority = update.Priority.Value; fieldsUpdated.Add("priority"); }
-        });
+        }, producerUpdate: true);
 
         if (entry is null)
             return JsonSerializer.Serialize(new { error = $"Entry not found or not active: {id}" }, jsonOptions);

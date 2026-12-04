@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Info, Check, AlertTriangle, Loader2, Square } from 'lucide-react';
 import type { ActionParameter, EntryAction, ActionJob } from '../types';
 import { ActionParameterForm } from './ActionParameterForm';
+import {Evidence} from './Evidence';
+import {useEvidenceExpiry} from '../hooks/useEvidenceExpiry';
+import type {EvidenceStamp} from '../types';
 import { commandPreview, commandKind } from '../utils/commandPreview';
 import type { OutcomeMarker } from '../utils/markers';
-import { useActionJob, useActionJobs } from '../context/ActionJobsProvider';
+import { useActionJob, useActionJobs } from '../context/actionJobs';
 
 interface Props {
+  ownerEvidence?: EvidenceStamp;
   action: EntryAction;
   /**
    * Called when the user submits. Receives validated parameter values (or
@@ -85,7 +89,11 @@ function validate(parameters: ActionParameter[] | undefined, values: Record<stri
   return errors;
 }
 
-export function ActionButton({ action, onClick, loading, draftKey, marker, disabled, disabledReason, expandDefault }: Props) {
+export function ActionButton({ action, onClick, loading, draftKey, marker, disabled, disabledReason, expandDefault,ownerEvidence }: Props) {
+  const staleAction=useEvidenceExpiry(action.evidence), staleOwner=useEvidenceExpiry(ownerEvidence);
+  if ((action.evidence?.requireFresh && staleAction) || (ownerEvidence?.requireFresh && staleOwner)) {
+    disabled=true;disabledReason='Refresh the source evidence before running this action.';
+  }
   const hasParameters = (action.parameters?.length ?? 0) > 0;
   const storage = useMemo(() => makeDraftStorage(draftKey), [draftKey]);
 
@@ -110,13 +118,10 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
   }, [open, hasParameters, values, storage]);
 
   // React once to a job reaching a terminal state.
-  const prevStatus = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!job) return;
-    if (job.status === prevStatus.current) return;
-    prevStatus.current = job.status;
+  const [lastStatus,setLastStatus] = useState<string>();
+  if(job && `${job.id}:${job.status}`!==lastStatus) {
+    setLastStatus(`${job.id}:${job.status}`);
     if (job.status === 'succeeded') {
-      if (hasParameters) storage.clear();
       setOpen(false);
       setConfirming(false);
       setSubmitError(null);
@@ -124,7 +129,8 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
     } else if (job.status === 'failed' || job.status === 'cancelled') {
       setSubmitError(job.message ?? job.status);
     }
-  }, [job, hasParameters, storage, action.parameters, expandDefault]);
+  }
+  useEffect(()=>{if(job?.status==='succeeded' && hasParameters)storage.clear();},[job?.status,hasParameters,storage]);
 
   const styleClass = `action-btn action-${action.style}`;
 
@@ -140,7 +146,6 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
 
   const submit = useCallback(async (parameters?: Record<string, string>) => {
     setSubmitError(null);
-    prevStatus.current = undefined;
     try {
       const started = await onClick(parameters);
       if (started && typeof started === 'object' && 'id' in started) {
@@ -200,6 +205,7 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
         {action.confirmMessage && (
           <div className="action-param-confirm-message">{action.confirmMessage}</div>
         )}
+        {action.effect && <p className="work-effect">{action.effect}</p>}
         <ActionParameterForm
           parameters={action.parameters!}
           values={values}
@@ -208,7 +214,7 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
         />
         {submitError && <div className="action-param-error">{submitError}</div>}
         <div className="action-param-actions">
-          <button className={styleClass} onClick={handleFormSubmit}>
+          <button className={styleClass} onClick={handleFormSubmit} disabled={disabled} title={disabledReason}>
             {action.label}
           </button>
           <button className="action-btn action-default" onClick={handleCancel}>
@@ -224,7 +230,8 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
     return (
       <div className="action-confirm">
         <span className="confirm-message">{action.confirmMessage}</span>
-        <button className="action-btn action-danger" onClick={handlePrimaryClick}>
+        {action.effect && <span className="work-effect">{action.effect}</span>}
+        <button className="action-btn action-danger" onClick={handlePrimaryClick} disabled={disabled} title={disabledReason}>
           Confirm
         </button>
         <button className="action-btn action-default" onClick={handleCancel}>
@@ -238,6 +245,8 @@ export function ActionButton({ action, onClick, loading, draftKey, marker, disab
   const preview = commandPreview(action.command);
   return (
     <div className="action-btn-wrap">
+      {action.evidence && <Evidence stamp={action.evidence}/>}
+      {action.effect && <span className="work-effect">{action.effect}</span>}
       <div className="action-btn-row">
         {disabled ? (
           <button className={`${styleClass} action-btn-disabled`} disabled title={disabledReason}>

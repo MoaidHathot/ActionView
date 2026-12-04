@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useContext } from 'react';
+import {ReviewContext} from '../context/ReviewContext';
 import type { ReactNode } from 'react';
 import { Pencil, X, Check, RotateCcw, GitCompare } from 'lucide-react';
 import { diffLines } from 'diff';
@@ -27,22 +28,25 @@ function currentText(b: ContentBlock): string {
  */
 export function EditableBlock({ block, entryId, path, onEntryChanged, children }: Props) {
   const [editing, setEditing] = useState(false);
+  const entry=useContext(ReviewContext)?.entry;
+  const [basis,setBasis]=useState(entry?.revision);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const startEdit = useCallback(() => {
+    setBasis(entry?.revision);
     setDraft(currentText(block));
     setEditing(true);
     setError(null);
-  }, [block]);
+  }, [block,entry?.revision]);
 
   const save = useCallback(async () => {
     setSaving(true);
     setError(null);
     try {
-      const updated = await api.updateBlock(entryId, path, draft);
+      const updated = await api.updateBlock(entryId, path, draft,basis,entry?.receivedAt);
       onEntryChanged?.(updated);
       setEditing(false);
     } catch (e) {
@@ -50,19 +54,19 @@ export function EditableBlock({ block, entryId, path, onEntryChanged, children }
     } finally {
       setSaving(false);
     }
-  }, [entryId, path, draft, onEntryChanged]);
+  }, [entryId, path, draft, onEntryChanged,basis,entry?.receivedAt]);
 
   const revert = useCallback(async () => {
     if (!window.confirm('Revert this block to its original text?')) return;
     setError(null);
     try {
-      const updated = await api.revertBlock(entryId, path);
+      const updated = await api.revertBlock(entryId, path,entry?.revision,entry?.receivedAt);
       onEntryChanged?.(updated);
       setShowOriginal(false);
     } catch (e) {
       setError(String(e));
     }
-  }, [entryId, path, onEntryChanged]);
+  }, [entryId, path, onEntryChanged,entry?.revision,entry?.receivedAt]);
 
   if (editing) {
     return (
@@ -89,6 +93,7 @@ export function EditableBlock({ block, entryId, path, onEntryChanged, children }
 
   return (
     <div className="editable-block">
+      {block.edited?.previousSource !== undefined && <p className="work-warning">Source changed. Your edit was kept; compare it with the updated source before acting.</p>}
       <div className="editable-toolbar">
         {block.edited && (
           <>

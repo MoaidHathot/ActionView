@@ -1,12 +1,7 @@
-import { useState } from 'react';
-import type { ContentBlock } from '../../types';
-import { BlockRenderer } from './BlockRenderer';
+import { useContext, useState } from 'react';
+import { BlockRenderer, type BlockRendererProps } from './BlockRenderer';
+import { ReviewContext } from '../../context/ReviewContext';
 import { EntryErrorBoundary } from '../EntryErrorBoundary';
-
-interface Props {
-  block: ContentBlock;
-  entryId: string;
-}
 
 /**
  * Tab strip + active-panel renderer.
@@ -15,9 +10,10 @@ interface Props {
  * tab's content is rendered through BlockRenderer so any nested block
  * type works inside a tab.
  */
-export function TabsBlock({ block, entryId }: Props) {
+export function TabsBlock({ block, path=[], ...rest }: BlockRendererProps) {
   const tabs = block.tabs ?? [];
-  const [active, setActive] = useState(0);
+  const target = useContext(ReviewContext)?.targetPath;
+  const [active, setActive] = useState(() => target && path.every((n,i)=>target[i]===n) ? target[path.length] ?? 0 : 0);
   if (tabs.length === 0) return null;
   const safeActive = active < tabs.length ? active : 0;
   const current = tabs[safeActive];
@@ -41,8 +37,8 @@ export function TabsBlock({ block, entryId }: Props) {
       </div>
       <div className="tabs-panel" role="tabpanel">
         {current.content?.map((child, i) => (
-          <EntryErrorBoundary key={i} label={`tab block #${i + 1}`}>
-            <BlockRenderer block={child} entryId={entryId} />
+          <EntryErrorBoundary key={`${safeActive}:${child.id ?? i}`} label={`tab block #${i + 1}`}>
+            <BlockRenderer {...rest} block={child} path={[...path,safeActive,i]} />
           </EntryErrorBoundary>
         ))}
       </div>

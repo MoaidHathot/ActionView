@@ -25,9 +25,9 @@ public static class HistoryEndpoints
             return Results.Ok(entries);
         });
 
-        group.MapGet("/{id}", (string id, EntryStore store) =>
+        group.MapGet("/{id}", (string id, DateTimeOffset? instance, EntryStore store) =>
         {
-            var entry = store.GetArchivedEntry(id);
+            var entry = store.ArchivedInstance(id,instance);
             return entry is null ? Results.NotFound() : Results.Ok(entry);
         });
 

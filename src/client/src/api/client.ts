@@ -1,7 +1,7 @@
 import type {
   Entry, DashboardStats, EntryUpdateRequest,
   BatchResult, EntryTemplate, EntryFilters, SavedView, SortOption, ClientConfig, ViewCounts,
-  ActionEvent, ActionJob, EntryRevisionInfo,
+  ActionEvent, ActionJob, EntryRevisionInfo, WorkInput,
 } from '../types';
 
 const API_BASE = '/api';
@@ -30,6 +30,7 @@ function applyFilterParams(params: URLSearchParams, filters?: EntryFilters, sort
   if (filters?.tagMode) params.set('tagMode', filters.tagMode);
   if (filters?.search) params.set('search', filters.search);
   if (filters?.titleContains) params.set('titleContains', filters.titleContains);
+  if (filters?.lane) params.set('lane', filters.lane);
   if (sort && sort.field !== 'default') {
     params.set('sort', sort.field);
     params.set('dir', sort.direction);
@@ -46,14 +47,17 @@ export const api = {
     return fetchJson<Entry[]>(`${API_BASE}/entries${qs ? `?${qs}` : ''}`, { signal });
   },
 
-  getEntry: (id: string) =>
-    fetchJson<Entry>(`${API_BASE}/entries/${id}`),
+  getEntry: (id: string, instance?: string|null) =>
+    fetchJson<Entry>(`${API_BASE}/entries/${encodeURIComponent(id)}${instance?'?instance='+encodeURIComponent(instance):''}`),
 
-  getRevisions: (id: string, archived: boolean) =>
-    fetchJson<EntryRevisionInfo[]>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions?archived=${archived}`),
+  workflowInput: (id: string, input: WorkInput, keepalive = false) =>
+    fetchJson<Entry>(`${API_BASE}/entries/${encodeURIComponent(id)}/workflow`, {method: 'POST', body: JSON.stringify(input), keepalive}),
 
-  getRevision: (id: string, number: number, archived: boolean) =>
-    fetchJson<Entry>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions/${number}?archived=${archived}`),
+  getRevisions: (id: string, archived: boolean, instance?:string) =>
+    fetchJson<EntryRevisionInfo[]>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions?archived=${archived}${instance?'&instance='+encodeURIComponent(instance):''}`),
+
+  getRevision: (id: string, number: number, archived: boolean, instance?:string) =>
+    fetchJson<Entry>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions/${number}?archived=${archived}${instance?'&instance='+encodeURIComponent(instance):''}`),
 
   updateEntry: (id: string, update: EntryUpdateRequest) =>
     fetchJson<Entry>(`${API_BASE}/entries/${id}`, {
@@ -61,10 +65,10 @@ export const api = {
       body: JSON.stringify(update),
     }),
 
-  executeAction: (entryId: string, actionIndex: number, parameters?: Record<string, string>) =>
+  executeAction: (entryId: string, actionIndex: number, parameters?: Record<string, string>, expectedRevision?:number,expectedInstance?:string) =>
     fetchJson<ActionJob>(`${API_BASE}/entries/${entryId}/actions/${actionIndex}`, {
       method: 'POST',
-      body: parameters ? JSON.stringify({ parameters }) : undefined,
+      body: JSON.stringify({ parameters,expectedRevision,expectedInstance }),
     }),
 
   executeSectionAction: (
@@ -72,26 +76,28 @@ export const api = {
     blockPath: number[],
     actionIndex: number,
     parameters?: Record<string, string>,
+    expectedRevision?:number,expectedInstance?:string,
   ) =>
     fetchJson<ActionJob>(
       `${API_BASE}/entries/${entryId}/blocks/${blockPath.join('.')}/actions/${actionIndex}`,
       {
         method: 'POST',
-        body: parameters ? JSON.stringify({ parameters }) : undefined,
+        body: JSON.stringify({ parameters,expectedRevision,expectedInstance }),
       },
     ),
 
   // Persisted inline edit of a block's text (captures the original on first edit).
-  updateBlock: (entryId: string, blockPath: number[], value: string) =>
+  updateBlock: (entryId: string, blockPath: number[], value: string,expectedRevision?:number,expectedInstance?:string) =>
     fetchJson<Entry>(`${API_BASE}/entries/${entryId}/blocks/${blockPath.join('.')}`, {
       method: 'PATCH',
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value,expectedRevision,expectedInstance }),
     }),
 
   // Revert a block's text back to the captured original.
-  revertBlock: (entryId: string, blockPath: number[]) =>
+  revertBlock: (entryId: string, blockPath: number[],expectedRevision?:number,expectedInstance?:string) =>
     fetchJson<Entry>(`${API_BASE}/entries/${entryId}/blocks/${blockPath.join('.')}/revert`, {
       method: 'POST',
+      body: JSON.stringify({expectedRevision,expectedInstance}),
     }),
 
   // --- Action jobs (background execution) ---
@@ -134,10 +140,10 @@ export const api = {
       body: JSON.stringify({ ids }),
     }),
 
-  batchAction: (ids: string[], actionLabel: string, parameters?: Record<string, string>) =>
+  batchAction: (ids: string[], actionLabel: string, batchId:string, parameters?: Record<string, string>) =>
     fetchJson<BatchResult>(`${API_BASE}/entries/batch/action`, {
       method: 'POST',
-      body: JSON.stringify({ ids, actionLabel, parameters }),
+      body: JSON.stringify({ ids, actionLabel, parameters, batchId }),
     }),
 
   // --- History ---
@@ -150,8 +156,8 @@ export const api = {
     return fetchJson<Entry[]>(`${API_BASE}/history?${params}`, { signal });
   },
 
-  getHistoryEntry: (id: string) =>
-    fetchJson<Entry>(`${API_BASE}/history/${id}`),
+  getHistoryEntry: (id: string, instance?:string|null) =>
+    fetchJson<Entry>(`${API_BASE}/history/${encodeURIComponent(id)}${instance?'?instance='+encodeURIComponent(instance):''}`),
 
   // --- Stats ---
 

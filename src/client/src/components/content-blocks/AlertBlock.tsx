@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { AlertCircle, AlertTriangle, Info, CheckCircle, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ContentBlock } from '../../types';
+import type { ContentBlock, ActionJob } from '../../types';
 import { ActionButton } from '../ActionButton';
 import { allowEntryImageUrl } from '../../utils/imageUrl';
 
@@ -12,7 +12,8 @@ interface Props {
   /** Stable key for persisting the dismissed state in localStorage. */
   blockKey?: string;
   /** Optional callback when an action inside the alert is clicked. */
-  onAction?: (actionIndex: number, parameters?: Record<string, string>) => void;
+  onAction?: (actionIndex: number, parameters?: Record<string, string>) => Promise<ActionJob|void>|ActionJob|void;
+  expandRef?: (text:string,self?:ContentBlock)=>string;
 }
 
 const icons = {
@@ -29,7 +30,7 @@ const icons = {
  *   - Dismissible state persisted in localStorage (block.dismissible)
  *   - Action buttons rendered beneath the body (block.actions[])
  */
-export function AlertBlock({ block, entryId, blockKey, onAction }: Props) {
+export function AlertBlock({ block, entryId, blockKey, onAction,expandRef }: Props) {
   const level = block.level ?? 'info';
   const Icon = icons[level] ?? Info;
   const heading = block.label;
@@ -37,7 +38,7 @@ export function AlertBlock({ block, entryId, blockKey, onAction }: Props) {
 
   // Persisted dismiss state - per-block, scoped to entry id so a re-issued
   // entry with the same id+block-position keeps its dismissed state.
-  const storageKey = blockKey ? `actionview.alert-dismissed.${blockKey}` : null;
+  const storageKey = blockKey ? `actionview.alert-dismissed.${entryId}.${blockKey}` : null;
   const [dismissed, setDismissed] = useState<boolean>(() => {
     if (!storageKey || !block.dismissible) return false;
     try { return localStorage.getItem(storageKey) === '1'; } catch { return false; }
@@ -69,7 +70,9 @@ export function AlertBlock({ block, entryId, blockKey, onAction }: Props) {
               <ActionButton
                 key={i}
                 action={action}
+                ownerEvidence={block.evidence}
                 draftKey={`${entryId ?? 'alert'}.${blockKey ?? 'alert'}.${i}`}
+                disabled={!onAction} disabledReason="Read-only view" expandDefault={expandRef ? text=>expandRef(text,block) : undefined}
                 onClick={(parameters) => onAction?.(i, parameters)}
               />
             ))}

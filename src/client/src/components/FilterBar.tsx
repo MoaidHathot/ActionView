@@ -18,7 +18,7 @@ export function FilterBar({
 }: Props) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
-  const hasFilters = !!(filters.type || filters.severity || filters.source || filters.tags || filters.search || filters.titleContains);
+  const hasFilters = !!(filters.type || filters.severity || filters.source || filters.tags || filters.search || filters.titleContains || filters.lane);
 
   const update = (partial: Partial<EntryFilters>) => {
     onChange({ ...filters, ...partial });

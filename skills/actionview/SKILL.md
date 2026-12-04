@@ -124,6 +124,8 @@ See the [digest composition example](references/content-blocks.md#composition-ti
 
 ## Actions — buttons the user clicks
 
+**Need the producer to pause and resume?** Use a `question` or `reviewList` instead of encoding reviewer decisions into shell commands. Stable IDs preserve human work; the producer claims the submitted response and records its outcome. Use evidence timestamps and effect descriptions for consequential decisions. See [interactive workflow authoring, delivery receipts, and producer handoffs](references/interactive-workflows.md).
+
 Each action declares a `command` (HTTP or CLI) and a post-execution behavior (`archive`, `keep`, or `delete`). Place actions at the entry level (`entry.actions[]`) or inside a `section` block (`block.actions[]`).
 
 **When the user should edit something before submitting** (e.g., an AI-drafted comment, an approval message, a reason for requesting changes), declare `parameters`. The UI renders an inline form (textarea / select / number / checkbox) and substitutes the user's input into the command via `{{param.NAME}}` placeholders.

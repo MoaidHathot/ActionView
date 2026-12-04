@@ -1,4 +1,6 @@
 // TypeScript types matching the C# models
+import type { EvidenceStamp, QuestionField, ReviewItem, WorkflowState } from './workflow';
+export type * from './workflow';
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical';
 export type EntryStatus = 'pending' | 'viewed' | 'archived';
@@ -6,7 +8,7 @@ export type ContentBlockType =
   | 'markdown' | 'code' | 'json' | 'table' | 'keyValue' | 'link'
   | 'section' | 'divider' | 'alert' | 'image' | 'diff' | 'video'
   | 'gallery' | 'timeline' | 'tabs' | 'stat' | 'file' | 'chart'
-  | 'diagram' | 'beforeAfter';
+  | 'diagram' | 'beforeAfter' | 'question' | 'reviewList';
 export type AlertLevel = 'info' | 'warning' | 'error' | 'success';
 export type ActionStyle = 'default' | 'primary' | 'success' | 'danger';
 export type PostActionBehavior = 'archive' | 'keep' | 'delete';
@@ -29,6 +31,7 @@ export interface Entry {
   actions: EntryAction[];
   status: EntryStatus;
   revision?: number;
+  workflow?: WorkflowState;
   revisedAt?: string;
   receivedAt?: string;
   viewedAt?: string;
@@ -126,6 +129,11 @@ export interface ContentBlock {
   edited?: BlockEdit;
   label?: string;
   body?: unknown;
+  fields?: QuestionField[];
+  items?: ReviewItem[];
+  evidence?: EvidenceStamp;
+  effect?: string;
+  submitLabel?: string;
 
   // Code / Diff
   language?: string;
@@ -212,6 +220,8 @@ export interface ContentBlock {
 
 export interface EntryAction {
   label: string;
+  effect?: string;
+  evidence?: EvidenceStamp;
   style: ActionStyle;
   confirmMessage?: string;
   command: ActionCommand;
@@ -252,6 +262,7 @@ export interface EntryOutcome {
 
 /** Edit provenance for a content block (original text + when/how often edited). */
 export interface BlockEdit {
+  previousSource?: string;
   originalText: string;
   firstEditedAt: string;
   lastEditedAt: string;
@@ -347,9 +358,12 @@ export interface BatchItemFailure {
   id: string;
   code: string;
   message: string;
+  retrySafe?: boolean;
 }
 
 export interface BatchResult {
+  batchId?: string;
+  items?: {id:string;status:string;message?:string;retrySafe:boolean}[];
   dismissed?: number;
   deleted?: number;
   succeeded?: number;
@@ -389,6 +403,7 @@ export interface ActionTemplateBlock {
 }
 
 export interface EntryFilters {
+  lane?: string;
   type?: string;
   severity?: string;
   source?: string;

@@ -114,7 +114,7 @@ public sealed partial class EntryStore : IDisposable
                 }
                 else if (_activeCache.TryAdd(id, entry)) EntriesExternallyAdded?.Invoke([entry]);
                 else if (_activeCache.TryGetValue(id, out var cached) &&
-                    (entry.Revision != cached.Revision || entry.ReceivedAt != cached.ReceivedAt ||
+                    (entry.Revision != cached.Revision || entry.Workflow?.Sequence != cached.Workflow?.Sequence || entry.ReceivedAt != cached.ReceivedAt ||
                      entry.Status != cached.Status || entry.Pinned != cached.Pinned))
                 {
                     _activeCache[id] = entry;
@@ -190,8 +190,28 @@ public sealed partial class EntryStore : IDisposable
     /// Picks up a single inbox file: validates, enriches, and moves to active.
     /// </summary>
     public Entry? PickupInboxFile(string filePath)
+        => SubmissionQueue.Locked(filePath, () => PickupLocked(filePath));
+
+    private Entry? PickupLocked(string filePath)
     {
+        if (!File.Exists(filePath)) return null;
         var json = File.ReadAllText(filePath);
+        var receipt = SubmissionQueue.TryId(filePath, out var key) ? SubmissionQueue.Get(_dataDirectory, key) : null;
+        if (receipt is { Status: not "queued" })
+        {
+            if (receipt.Status == "committing") SubmissionQueue.Save(_dataDirectory, receipt with
+                { Status = "unknown", Reason = "Delivery was interrupted at commit. Reconcile the entry before resubmitting." });
+            if (receipt.Status == "accepted") File.Delete(filePath);
+            return null;
+        }
+
+        Entry? Reject(string reason)
+        {
+            if (receipt is not null) SubmissionQueue.Save(_dataDirectory, receipt with { Status = "rejected", Reason = reason });
+            MoveToErrors(filePath, reason);
+            return null;
+        }
+        if (receipt is not null && SubmissionQueue.Digest(json) != receipt.PayloadHash) return Reject("Submission payload changed in transit.");
 
         Entry? entry;
         try
@@ -200,14 +220,12 @@ public sealed partial class EntryStore : IDisposable
         }
         catch (JsonException ex)
         {
-            MoveToErrors(filePath, DescribeFailure(json, ex));
-            return null;
+            return Reject(DescribeFailure(json, ex));
         }
 
         if (entry is null)
         {
-            MoveToErrors(filePath, "Failed to deserialize entry JSON");
-            return null;
+            return Reject("Failed to deserialize entry JSON");
         }
 
         // Validate required fields
@@ -215,15 +233,13 @@ public sealed partial class EntryStore : IDisposable
             string.IsNullOrWhiteSpace(entry.Source) ||
             string.IsNullOrWhiteSpace(entry.Title))
         {
-            MoveToErrors(filePath, "Missing required fields: type, source, or title");
-            return null;
+            return Reject("Missing required fields: type, source, or title");
         }
 
         // Validate schema version
         if (entry.SchemaVersion != "1")
         {
-            MoveToErrors(filePath, $"Unsupported schema version: {entry.SchemaVersion}. Expected: 1");
-            return null;
+            return Reject($"Unsupported schema version: {entry.SchemaVersion}. Expected: 1");
         }
 
         // Opt-in strict validation (global default or per-type template). Non-strict ingest
@@ -234,17 +250,25 @@ public sealed partial class EntryStore : IDisposable
             var validation = _validator!.Validate(json, new EntryValidationOptions { Strict = true });
             if (!validation.Ok)
             {
-                MoveToErrors(filePath, EntryValidator.FormatDiagnostics(validation));
-                return null;
+                return Reject(EntryValidator.FormatDiagnostics(validation));
             }
         }
 
-        var saved = Publish(entry);
+        if (WorkflowEngine.Check(entry) is { } definitionError) return Reject(definitionError);
+        if (receipt is not null) SubmissionQueue.Save(_dataDirectory, receipt with { Status = "committing", EntryId = entry.Id });
+        Entry? saved;
+        try { saved = Publish(entry); }
+        catch (Exception ex) when (receipt is not null && ex is IOException or UnauthorizedAccessException)
+        {
+            SubmissionQueue.Save(_dataDirectory, receipt with { Status = "unknown", EntryId = entry.Id,
+                Reason = "Storage error during commit. Check the entry before retrying." });
+            throw;
+        }
         if (saved is null)
         {
-            MoveToErrors(filePath, "Entry id must be a single valid file name");
-            return null;
+            return Reject("Invalid entry ID or workflow definition");
         }
+        if (receipt is not null) SubmissionQueue.Save(_dataDirectory, receipt with { Status = "accepted", EntryId = saved.Id, Revision = saved.Revision, Instance = saved.ReceivedAt });
         File.Delete(filePath);
         return saved;
     }
@@ -294,6 +318,7 @@ public sealed partial class EntryStore : IDisposable
         if (string.IsNullOrWhiteSpace(entry.Id))
             entry.Id = Guid.NewGuid().ToString("N");
         if (!IsValidId(entry.Id)) return null;
+        if (WorkflowEngine.Check(entry) is not null) return null;
         _normalizer?.Normalize(entry);
         return WithEntryLock(entry.Id, () =>
         {
@@ -308,14 +333,17 @@ public sealed partial class EntryStore : IDisposable
             entry.ViewedAt = previous?.ViewedAt;
             entry.ReceivedAt = previous is null ? DateTimeOffset.UtcNow : previous.ReceivedAt;
             entry.Outcome = null;
-            return SaveEdition(entry, previous);
+            WorkflowEngine.Reconcile(entry, previous);
+            var saved = SaveEdition(entry, previous);
+            saved.RefreshedExisting = previous is not null;
+            return saved;
         });
     }
 
     /// <summary>
     /// Updates a mutable entry in place. Only active entries can be updated.
     /// </summary>
-    public Entry? UpdateEntry(string id, Action<Entry> applyUpdates)
+    public Entry? UpdateEntry(string id, Action<Entry> applyUpdates, bool producerUpdate = false)
     {
         if (!IsValidId(id)) return null;
         return WithEntryLock(id, () =>
@@ -325,6 +353,11 @@ public sealed partial class EntryStore : IDisposable
             // Work on a private copy: a failed callback/write must not leak a partial edit to readers.
             var next = JsonSerializer.Deserialize<Entry>(JsonSerializer.SerializeToElement(previous, WriteOptions), ReadOptions)!;
             applyUpdates(next);
+            if (producerUpdate)
+            {
+                if (WorkflowEngine.Check(next) is { } reason) throw new WorkflowException(reason);
+                WorkflowEngine.Reconcile(next, previous);
+            }
             return SaveEdition(next, previous);
         });
     }
@@ -378,16 +411,16 @@ public sealed partial class EntryStore : IDisposable
     }
 
     /// <summary>Get all active (non-archived) entries in the canonical order.</summary>
-    public IReadOnlyList<Entry> GetActiveEntries() => EntrySorting.Default(_activeCache.Values);
+    public IReadOnlyList<Entry> GetActiveEntries() => EntrySorting.Default(_activeCache.Values.Select(e=>e.WithCurrentSummary()));
 
     /// <summary>Get a single active entry by ID.</summary>
     public Entry? GetEntry(string id)
     {
-        return _activeCache.TryGetValue(id, out var entry) ? entry : null;
+        return _activeCache.TryGetValue(id, out var entry) ? entry.WithCurrentSummary() : null;
     }
 
     /// <summary>Mark an entry as viewed.</summary>
-    public Entry? MarkViewed(string id)
+    public Entry? MarkViewed(string id, DateTimeOffset? expectedInstance = null)
     {
         return ChangeQueueState(id, entry =>
         {
@@ -395,26 +428,26 @@ public sealed partial class EntryStore : IDisposable
             entry.Status = EntryStatus.Viewed;
             entry.ViewedAt = DateTimeOffset.UtcNow;
             return true;
-        });
+        },expectedInstance);
     }
 
-    private Entry? ChangeQueueState(string id, Func<Entry, bool> change) => !IsValidId(id) ? null : WithEntryLock(id, () =>
+    private Entry? ChangeQueueState(string id, Func<Entry, bool> change, DateTimeOffset? expectedInstance=null) => !IsValidId(id) ? null : WithEntryLock(id, () =>
     {
         var entry = ReadActive(id);
-        if (entry is null) return null;
+        if (entry is null || (expectedInstance.HasValue && entry.ReceivedAt!=expectedInstance)) return null;
         if (change(entry)) WriteEntryFile(Path.Combine(ActiveDir, id + ".json"), entry);
         _activeCache[id] = entry;
         return entry;
     });
 
     /// <summary>Archive an entry with an outcome.</summary>
-    public Entry? ArchiveEntry(string id, EntryOutcome outcome)
-        => IsValidId(id) ? WithEntryLock(id, () => ArchiveCore(id, outcome)) : null;
+    public Entry? ArchiveEntry(string id, EntryOutcome outcome, int? expectedRevision=null, DateTimeOffset? expectedInstance=null)
+        => IsValidId(id) ? WithEntryLock(id, () => ArchiveCore(id, outcome,expectedRevision,expectedInstance)) : null;
 
-    private Entry? ArchiveCore(string id, EntryOutcome outcome)
+    private Entry? ArchiveCore(string id, EntryOutcome outcome,int? expectedRevision, DateTimeOffset? expectedInstance)
     {
         var entry = ReadActive(id);
-        if (entry is null) return null;
+        if (entry is null || (expectedRevision.HasValue && expectedRevision!=entry.Revision) || (expectedInstance.HasValue && expectedInstance!=entry.ReceivedAt)) return null;
 
         entry.Status = EntryStatus.Archived;
         entry.Outcome = outcome;
@@ -422,8 +455,10 @@ public sealed partial class EntryStore : IDisposable
         // Write to archive
         var archiveFilePath = Path.Combine(ArchiveDir, $"{entry.Id}.json");
         var replaced = GetArchivedEntry(id);
+        if (replaced?.Workflow is not null && replaced.ReceivedAt != entry.ReceivedAt)
+            WriteEntryFile(WorkflowArchivePath(replaced.Id, replaced.ReceivedAt), replaced);
         WriteEntryFile(archiveFilePath, entry);
-        if (replaced is not null && replaced.ReceivedAt != entry.ReceivedAt)
+        if (replaced is { Workflow: null } && replaced.ReceivedAt != entry.ReceivedAt)
         {
             try { ClearRevisions(replaced); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -477,12 +512,12 @@ public sealed partial class EntryStore : IDisposable
     }
 
     /// <summary>Permanently delete an entry.</summary>
-    public bool DeleteEntry(string id)
+    public bool DeleteEntry(string id, int? expectedRevision=null, DateTimeOffset? expectedInstance=null)
     {
         return IsValidId(id) && WithEntryLock(id, () =>
         {
             var entry = ReadActive(id);
-            if (entry is null) return false;
+            if (entry is null || (expectedRevision.HasValue && expectedRevision!=entry.Revision) || (expectedInstance.HasValue && expectedInstance!=entry.ReceivedAt)) return false;
             ClearRevisions(entry);
             File.Delete(Path.Combine(ActiveDir, id + ".json"));
             _activeCache.TryRemove(id, out _);

@@ -1,0 +1,19 @@
+{
+  "id": "pilot-diagnosis", "type": "failure-workbench", "source": "diagnosis-producer",
+  "title": "Decide how to handle two failed runs", "tags": ["workflow-pilot", "self-healing"],
+  "content": [
+    { "type": "question", "id": "route", "label": "Choose the next step", "body": "What should the producer do?",
+      "effect": "Send a routing decision to the diagnosis producer. Archiving does not answer this question.",
+      "fields": [
+        { "name": "choice", "label": "Route", "type": "select", "options": ["Investigate", "Create ticket", "Retry selected runs"], "required": true },
+        { "name": "owner", "label": "Ticket owner", "required": true, "when": { "field": "choice", "equalsValue": "Create ticket" } },
+        { "name": "notes", "label": "Context", "type": "multiline" }
+      ] },
+    { "type": "reviewList", "id": "failures", "label": "Runs to investigate", "submitLabel": "Request {count} investigations",
+      "effect": "Launch a separate investigation for each checked failure. Launch does not mean resolved.",
+      "items": [
+        { "id": "run-a", "title": "Tracker A · missing evidence", "body": "Inspect the last complete report." },
+        { "id": "run-b", "title": "Tracker B · delayed input", "body": "Check whether the input has arrived." }
+      ] }
+  ]
+}

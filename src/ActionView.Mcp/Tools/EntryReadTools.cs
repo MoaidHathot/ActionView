@@ -9,6 +9,13 @@ namespace ActionView.Mcp.Tools;
 [McpServerToolType]
 public sealed class EntryReadTools
 {
+    [McpServerTool(Name = "get_workflow", ReadOnly = true), Description("Read durable reviewer drafts, questions, responses and per-item receipts without marking the entry viewed. Only queued responses authorize a producer to claim work.")]
+    public static string GetWorkflow(EntryStore entryStore, JsonSerializerOptions jsonOptions, string id, bool archived = false, DateTimeOffset? instance = null) =>
+        JsonSerializer.Serialize(entryStore.ReadWorkflow(id, archived,instance), jsonOptions);
+
+    [McpServerTool(Name = "get_delivery_receipt", ReadOnly = true), Description("Check a specific queued submission, independently of later edits to its entry.")]
+    public static string GetDeliveryReceipt(AppConfig config, JsonSerializerOptions jsonOptions, Guid submissionId) =>
+        JsonSerializer.Serialize(SubmissionQueue.Get(config.DataDirectory, submissionId), jsonOptions);
     [McpServerTool(Name = "list_entries", ReadOnly = true), Description(
         "List active entries in the ActionView review queue. " +
         "Returns entries sorted by pinned status, priority, severity, and creation date " +
@@ -25,10 +32,12 @@ public sealed class EntryReadTools
         [Description("Search in title, subtitle, source, type, and tags")] string? search = null,
         [Description("Apply a saved view by id or name (supplies type + tags)")] string? view = null,
         [Description("Sort field: created, priority, severity, title")] string? sort = null,
-        [Description("Sort direction: asc or desc")] string? dir = null)
+        [Description("Sort direction: asc or desc")] string? dir = null,
+        [Description("Workflow lane: input, ready, waiting, attention or done")] string? lane = null)
     {
         var criteria = EntryFiltering.ResolveCriteria(
             config.Views, config.TagMatchMode, view, type, severity, source, tags, tagMode, search);
+        criteria.Lane=lane;
 
         var entries = EntryQuery.RunActive(
             entryStore.GetActiveEntries(), criteria,

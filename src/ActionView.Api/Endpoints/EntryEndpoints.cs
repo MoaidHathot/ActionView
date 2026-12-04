@@ -22,15 +22,26 @@ public static class EntryEndpoints
     public static void MapEntryEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/entries");
+        app.MapPut("/api/submissions/{id:guid}", async (Guid id, HttpRequest request, AppConfig config) =>
+        {
+            if (!request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+            using var reader = new StreamReader(request.Body);
+            var raw = await reader.ReadToEndAsync(request.HttpContext.RequestAborted);
+            try { return Results.Accepted($"/api/submissions/{id}", SubmissionQueue.Enqueue(config.DataDirectory, id, raw)); }
+            catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
+        });
+        app.MapGet("/api/submissions/{id:guid}", (Guid id, AppConfig config) =>
+            SubmissionQueue.Get(config.DataDirectory, id) is { } receipt ? Results.Ok(receipt) : Results.NotFound());
 
         // --- List active entries with filtering + optional sort ---
         group.MapGet("/", (EntryStore store, AppConfig config,
             string? type, string? severity, string? source, string? tags, string? search, string? titleContains,
-            string? tagMode, string? sort, string? dir) =>
+            string? tagMode, string? sort, string? dir, string? lane) =>
         {
             var criteria = EntryFiltering.ParseCriteria(
                 type, severity, source, tags, tagMode, search, config.TagMatchMode);
             criteria.TitleContains = titleContains?.Trim();
+            criteria.Lane = lane;
 
             var entries = EntryQuery.RunActive(
                 store.GetActiveEntries(), criteria,
@@ -40,17 +51,17 @@ public static class EntryEndpoints
         });
 
         // --- Get single entry (marks as viewed) ---
-        group.MapGet("/{id}", (string id, EntryStore store) =>
+        group.MapGet("/{id}", (string id, DateTimeOffset? instance, EntryStore store) =>
         {
-            var entry = store.MarkViewed(id);
+            var entry = store.MarkViewed(id,instance);
             return entry is null ? Results.NotFound() : Results.Ok(entry);
         });
 
         // Read-only content versions. The current head is included without marking it viewed.
-        group.MapGet("/{id}/revisions", (string id, bool? archived, EntryStore store) =>
-            store.GetRevisions(id, archived == true) is { } versions ? Results.Ok(versions) : Results.NotFound());
-        group.MapGet("/{id}/revisions/{number:int}", (string id, int number, bool? archived, EntryStore store) =>
-            store.GetRevision(id, number, archived == true) is { } version ? Results.Ok(version) : Results.NotFound());
+        group.MapGet("/{id}/revisions", (string id, bool? archived, DateTimeOffset? instance, EntryStore store) =>
+            store.GetRevisions(id, archived == true,instance) is { } versions ? Results.Ok(versions) : Results.NotFound());
+        group.MapGet("/{id}/revisions/{number:int}", (string id, int number, bool? archived, DateTimeOffset? instance, EntryStore store) =>
+            store.GetRevision(id, number, archived == true,instance) is { } version ? Results.Ok(version) : Results.NotFound());
 
         // --- Create entry via webhook (POST /api/entries) ---
         // Accepts the raw JSON body so validation errors can be returned with precise
@@ -93,7 +104,8 @@ public static class EntryEndpoints
                 return Results.BadRequest(new { error = "Invalid entry. Required fields: type, source, title." });
             }
 
-            await hubContext.Clients.All.EntriesAdded(new List<Entry> { ingested });
+            if (ingested.RefreshedExisting) await hubContext.Clients.All.EntryUpdated(ingested);
+            else await hubContext.Clients.All.EntriesAdded(new List<Entry> { ingested });
             return Results.Created($"/api/entries/{ingested.Id}", ingested);
         });
 
@@ -124,8 +136,9 @@ public static class EntryEndpoints
                     ingested.Add(result);
             }
 
-            if (ingested.Count > 0)
-                await hubContext.Clients.All.EntriesAdded(ingested);
+            var added = ingested.Where(e=>!e.RefreshedExisting).ToList();
+            if (added.Count > 0) await hubContext.Clients.All.EntriesAdded(added);
+            foreach (var e in ingested.Where(e=>e.RefreshedExisting)) await hubContext.Clients.All.EntryUpdated(e);
 
             return Results.Ok(new { ingested = ingested.Count, failed = entries.Count - ingested.Count });
         });
@@ -143,7 +156,7 @@ public static class EntryEndpoints
                 if (update.Content is not null) e.Content = update.Content;
                 if (update.Actions is not null) e.Actions = update.Actions;
                 if (update.Priority.HasValue) e.Priority = update.Priority.Value;
-            });
+            }, producerUpdate: true);
 
             if (entry is null) return Results.NotFound();
 
@@ -161,11 +174,13 @@ public static class EntryEndpoints
         {
             var entry = store.GetEntry(id);
             if (entry is null) return Results.NotFound(new { error = "Entry not found" });
+            GuardRevision(entry, request?.ExpectedRevision,request?.ExpectedInstance);
 
             if (actionIndex < 0 || actionIndex >= entry.Actions.Count)
                 return Results.BadRequest(new { error = "Invalid action index" });
 
             var action = entry.Actions[actionIndex];
+            if (RequiresRefresh(action.Evidence)) return Results.Conflict(new {error="Refresh action evidence before execution."});
 
             var (errors, parameters) = ActionParameterValidator.Validate(action.Parameters, request?.Parameters);
             if (errors.Count > 0)
@@ -175,6 +190,8 @@ public static class EntryEndpoints
             {
                 EntryId = entry.Id,
                 EntryTitle = entry.Title,
+                EntryRevision = entry.Revision,
+                EntryInstance = entry.ReceivedAt,
                 ActionLabel = action.Label,
                 ActionStyle = action.Style,
                 Target = "entry",
@@ -197,6 +214,7 @@ public static class EntryEndpoints
         {
             var entry = store.GetEntry(entryId);
             if (entry is null) return Results.NotFound(new { error = "Entry not found" });
+            GuardRevision(entry, request?.ExpectedRevision,request?.ExpectedInstance);
 
             var indices = BlockPath.Parse(path);
             if (indices is null) return Results.BadRequest(new { error = "Invalid block path" });
@@ -208,6 +226,7 @@ public static class EntryEndpoints
                 return Results.BadRequest(new { error = "Invalid action index" });
 
             var action = block.Actions[actionIndex];
+            if (RequiresRefresh(block.Evidence) || RequiresRefresh(action.Evidence)) return Results.Conflict(new {error="Refresh action evidence before execution."});
 
             var (errors, parameters) = ActionParameterValidator.Validate(action.Parameters, request?.Parameters);
             if (errors.Count > 0)
@@ -245,16 +264,18 @@ public static class EntryEndpoints
 
             var entry = store.UpdateEntry(entryId, e =>
             {
+                GuardRevision(e,req.ExpectedRevision,req.ExpectedInstance);
                 var block = BlockPath.Resolve(e, indices);
                 if (block is null) return;
                 found = true;
                 blockId = block.Id;
                 var current = block.GetText();
-                if (current == newValue) return;
+                if (current == newValue && block.Edited?.PreviousSource is null) return;
                 if (block.Edited is null)
                     block.Edited = new BlockEdit { OriginalText = current, FirstEditedAt = DateTimeOffset.UtcNow, LastEditedAt = DateTimeOffset.UtcNow, Count = 1 };
                 else { block.Edited.LastEditedAt = DateTimeOffset.UtcNow; block.Edited.Count++; }
                 original = block.Edited.OriginalText;
+                block.Edited.PreviousSource = null;
                 block.Body = JsonSerializer.SerializeToElement(newValue);
             });
             if (entry is null || !found) return Results.NotFound(new { error = "Block not found" });
@@ -280,7 +301,7 @@ public static class EntryEndpoints
 
         // --- Revert a block's text to the captured original ---
         group.MapPost("/{entryId}/blocks/{path}/revert",
-            async (string entryId, string path, EntryStore store, ActionAuditLog audit,
+            async (string entryId, string path, BlockEditRequest? req, EntryStore store, ActionAuditLog audit,
                    IHubContext<EntryHub, IEntryHubClient> hubContext) =>
         {
             var indices = BlockPath.Parse(path);
@@ -290,6 +311,7 @@ public static class EntryEndpoints
             bool found = false, reverted = false;
             var entry = store.UpdateEntry(entryId, e =>
             {
+                GuardRevision(e,req?.ExpectedRevision,req?.ExpectedInstance);
                 var block = BlockPath.Resolve(e, indices);
                 if (block is null) return;
                 found = true;
@@ -465,32 +487,45 @@ public static class EntryEndpoints
         });
 
         // --- Batch action (execute same-named action on multiple entries) ---
+        var batchJournal = new BatchCommandJournal(app.Services.GetRequiredService<AppConfig>().DataDirectory);
+        app.MapGet("/api/batches/{id:guid}", (Guid id) => batchJournal.Get(id) is { } receipt ? Results.Ok(receipt) : Results.NotFound());
         group.MapPost("/batch/action",
             async (BatchActionRequest request, EntryStore store, ActionExecutor executor, ActionAuditLog audit,
                    IHubContext<EntryHub, IEntryHubClient> hubContext) =>
         {
-            var succeeded = 0;
-            var failed = 0;
-
-            foreach (var id in request.Ids)
+            if(request.Ids is null) return Results.BadRequest(new {error="ids must be an array"});
+            var (batch, fresh) = batchJournal.Begin(request.BatchId ?? Guid.NewGuid(),request.Ids,request.ActionLabel,request.Parameters);
+            if (!fresh) return Results.Ok(batch);
+            for (var index=0; index<request.Ids.Count; index++)
             {
+                var id=request.Ids[index];
+                void Record(string status, string? message=null, bool retrySafe=false)
+                { batch.Items[index]=new(id,status,message,retrySafe);batchJournal.Save(batch); }
                 var entry = store.GetEntry(id);
-                if (entry is null) { failed++; continue; }
+                if (entry is null) { Record("failed","Entry is no longer active."); continue; }
 
                 var actionIdx = entry.Actions.FindIndex(a =>
                     a.Label.Equals(request.ActionLabel, StringComparison.OrdinalIgnoreCase));
-                if (actionIdx < 0) { failed++; continue; }
+                if (actionIdx < 0) { Record("failed","Action no longer exists."); continue; }
                 var action = entry.Actions[actionIdx];
+                if (RequiresRefresh(action.Evidence)) { Record("failed","Evidence must be refreshed.",true); continue; }
 
                 var (errors, parameters) = ActionParameterValidator.Validate(action.Parameters, request.Parameters);
-                if (errors.Count > 0) { failed++; continue; }
+                if (errors.Count > 0) { Record("failed","Invalid parameters: "+string.Join("; ",errors),true); continue; }
 
-                var result = await executor.ExecuteAsync(action.Command, parameters, new ActionContext { Entry = entry });
+                // Persist uncertainty BEFORE dispatch. If the process dies after the call,
+                // a retry of the same batch key must not repeat the external effect.
+                Record("unknown","Dispatched; destination outcome not yet confirmed.");
+                ActionExecutionResult result;
+                try { result = await executor.ExecuteAsync(action.Command, parameters, new ActionContext { Entry = entry }); }
+                catch(Exception ex) { app.Logger.LogWarning(ex,"Unconfirmed batch action for {Id}",id); continue; }
                 var post = result.Success ? action.OnSuccess : (PostActionBehavior?)null;
                 audit.Append(BuildActionEvent(entry, action, "entry", path: null, targetId: null, trigger: "batch", result, post));
 
                 if (result.Success)
                 {
+                    Record("succeeded",result.Message);
+                    try {
                     switch (action.OnSuccess)
                     {
                         case PostActionBehavior.Archive:
@@ -499,26 +534,30 @@ public static class EntryEndpoints
                                 Action = action.Label,
                                 Success = true,
                                 ResultMessage = result.Message
-                            });
+                            },entry.Revision,entry.ReceivedAt);
                             if (archived is not null)
                                 await hubContext.Clients.All.EntryArchived(archived);
+                            else Record("succeeded","External command succeeded; entry changed or was removed before archive.");
                             break;
                         case PostActionBehavior.Delete:
-                            store.DeleteEntry(id);
-                            await hubContext.Clients.All.EntryDeleted(id);
+                            if(store.DeleteEntry(id,entry.Revision,entry.ReceivedAt)) await hubContext.Clients.All.EntryDeleted(id);
+                            else Record("succeeded","External command succeeded; entry changed or was removed before delete.");
                             break;
                         case PostActionBehavior.Keep:
                             break;
                     }
-                    succeeded++;
+                    } catch(Exception ex) {
+                        app.Logger.LogWarning(ex,"Post-action queue update failed for {Id}",id);
+                        Record("succeeded","External command succeeded; verify queue state before taking further action.");
+                    }
                 }
                 else
                 {
-                    failed++;
+                    Record("unknown","Command did not confirm success. Check the destination before retrying.");
                 }
             }
 
-            return Results.Ok(new { succeeded, failed, total = request.Ids.Count });
+            return Results.Ok(batch);
         });
 
         // --- Delete single entry ---
@@ -587,6 +626,12 @@ public static class EntryEndpoints
     }
 
     // --- Audit + block-path helpers ---
+    private static bool RequiresRefresh(EvidenceStamp? stamp) => stamp is { RequireFresh: true } && stamp.IsStale(DateTimeOffset.UtcNow);
+    private static void GuardRevision(Entry e,int? revision,DateTimeOffset? instance)
+    {
+        if ((revision.HasValue && e.Revision != revision) || (instance.HasValue && e.ReceivedAt != instance))
+            throw new WorkflowException("The entry changed. Reopen the current block before acting.",409);
+    }
 
     /// <summary>Truncates long audit payloads (before/after diffs, output) to keep the log compact.</summary>
     private static string Truncate(string value, int max = 2000)
@@ -635,6 +680,7 @@ public sealed class BatchIdsRequest
 
 public sealed class BatchActionRequest
 {
+    public Guid? BatchId { get; set; }
     public List<string> Ids { get; set; } = [];
     public required string ActionLabel { get; set; }
 
@@ -652,11 +698,15 @@ public sealed class BatchActionRequest
 /// </summary>
 public sealed class ActionExecutionRequest
 {
+    public int? ExpectedRevision { get; set; }
+    public DateTimeOffset? ExpectedInstance { get; set; }
     public Dictionary<string, string>? Parameters { get; set; }
 }
 
 /// <summary>Body of a block-edit PATCH: the new text for the block.</summary>
 public sealed class BlockEditRequest
 {
+    public int? ExpectedRevision { get; set; }
+    public DateTimeOffset? ExpectedInstance { get; set; }
     public string? Value { get; set; }
 }

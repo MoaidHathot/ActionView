@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { BatchItemFailure } from '../types';
 
 export interface BatchFeedback {
+  batchId?: string;
   message: string;
   failures: BatchItemFailure[];
 }
@@ -11,10 +12,11 @@ export interface BatchFeedback {
 interface Props {
   ids: string[];
   commonActions: string[];
+  effects: Record<string,string>;
   onComplete: (feedback: BatchFeedback) => void;
 }
 
-export function BatchActionBar({ ids, commonActions, onComplete }: Props) {
+export function BatchActionBar({ ids, commonActions, effects, onComplete }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,23 +24,25 @@ export function BatchActionBar({ ids, commonActions, onComplete }: Props) {
     const count = ids.length;
     if (!count || busy) return;
     if (operation === 'delete' && !window.confirm(`Permanently delete ${count} selected ${count === 1 ? 'entry' : 'entries'} and their saved versions?`)) return;
-    if (operation === 'action' && !window.confirm(`Run “${label}” on ${count} selected entries?`)) return;
+    if (operation === 'action' && !window.confirm(`Run “${label}” on ${count} selected entries?${effects[label!] ? '\n\n'+effects[label!] : ''}`)) return;
+    const batchId=operation==='action'?newBatchId():undefined;
     setBusy(true);
     setError('');
     try {
       // Capture explicit IDs. A new matching entry arriving during the request is not selected.
       const result = operation === 'archive' ? await api.batchDismiss(ids) : operation === 'delete'
-        ? await api.batchDelete(ids) : await api.batchAction(ids, label!);
+        ? await api.batchDelete(ids) : await api.batchAction(ids, label!,batchId!);
       const done = result.dismissed ?? result.deleted ?? result.succeeded ?? 0;
       const verb = operation === 'archive' ? 'Archived' : operation === 'delete' ? 'Deleted' : `Ran “${label}” on`;
-      const failures = result.failures ?? [];
+      const failures = result.failures ?? result.items?.filter(i=>i.status!=='succeeded').map(i=>({id:i.id,code:i.status,message:i.message??i.status,retrySafe:i.retrySafe})) ?? [];
       let message = `${verb} ${done} of ${count} selected ${count === 1 ? 'entry' : 'entries'}.`;
       if (result.skipped) message += ` ${result.skipped} no longer active.`;
-      if (failures.length) message += ` ${failures.length} failed.`;
+      if (failures.length) message += result.items ? ` ${failures.length} need attention.` : ` ${failures.length} failed.`;
       if (result.skipped === undefined && !failures.length && done < count) message += ` ${count - done} skipped or failed.`;
-      onComplete({ message, failures });
+      onComplete({ message, failures, batchId });
     } catch (err) {
-      setError(`Could not complete the batch: ${err instanceof Error ? err.message : String(err)}`);
+      if(batchId) onComplete({message:'Unable to confirm this batch. Inspect its receipt before starting another run.',failures:[],batchId});
+      else setError(`Could not complete the batch: ${err instanceof Error ? err.message : String(err)}`);
     } finally { setBusy(false); }
   };
 
@@ -55,4 +59,11 @@ export function BatchActionBar({ ids, commonActions, onComplete }: Props) {
     </div>
     {error && <span className="batch-error" role="alert">{error}</span>}
   </div>;
+}
+
+function newBatchId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+  const hex=Array.from(b,n=>n.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
 }

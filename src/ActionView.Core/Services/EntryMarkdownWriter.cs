@@ -83,6 +83,8 @@ public static class EntryMarkdownWriter
         return block.Type switch
         {
             ContentBlockType.Markdown => label + BodyAsString(block.Body),
+            ContentBlockType.Question => label + BodyAsString(block.Body) + "\n\n" + string.Join("\n",(block.Fields ?? []).Select(f=>"- " + f.Label)),
+            ContentBlockType.ReviewList => label + string.Join("\n",(block.Items ?? []).Select(i=>$"- **{i.Title}**: {i.Body}")),
             ContentBlockType.Code => label + (block.Filename is not null ? $"**{block.Filename}**\n\n" : string.Empty)
                 + "```" + (block.Language ?? string.Empty) + "\n" + BodyAsString(block.Body) + "\n```",
             ContentBlockType.Json => label + "```json\n" + (block.Body?.GetRawText() ?? "null") + "\n```",

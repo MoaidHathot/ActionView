@@ -1,4 +1,8 @@
 import type { ContentBlock, Entry, ActionJob } from '../../types';
+import {useContext} from 'react';
+import {ReviewContext} from '../../context/ReviewContext';
+import {entryLink} from '../../utils/entryLinks';
+import {CopyButton} from '../CopyButton';
 import type { DerivedMarkers } from '../../utils/markers';
 import { MarkdownBlock } from './MarkdownBlock';
 import { CodeBlock } from './CodeBlock';
@@ -21,6 +25,8 @@ import { DiagramBlock } from './DiagramBlock';
 import { BeforeAfterBlock } from './BeforeAfterBlock';
 import { PluginBlockWrapper } from './PluginBlockWrapper';
 import { EditableBlock } from '../EditableBlock';
+import { Evidence } from '../Evidence';
+import { WorkflowBlock } from './WorkflowBlock';
 
 export interface BlockRendererProps {
   block: ContentBlock;
@@ -40,9 +46,9 @@ export interface BlockRendererProps {
 }
 
 export function BlockRenderer(props: BlockRendererProps) {
-  const inner = <BlockInner {...props} />;
-  if (props.block.editable && props.onEntryChanged) {
-    return (
+  const ctx=useContext(ReviewContext);
+  const inner = props.block.evidence ? <div><Evidence stamp={props.block.evidence} /><BlockInner {...props} /></div> : <BlockInner {...props} />;
+  const body = props.block.editable && props.onEntryChanged ? (
       <EditableBlock
         block={props.block}
         entryId={props.entryId}
@@ -51,9 +57,9 @@ export function BlockRenderer(props: BlockRendererProps) {
       >
         {inner}
       </EditableBlock>
-    );
-  }
-  return inner;
+    ) : inner;
+  return ctx && props.path && props.path.length>1 && (props.block.id || ctx.targetPath?.join('.')===props.path.join('.')) ? <div className="nested-block" data-block-type={props.block.type} id={`block-${props.path.join('.')}`}>
+    {props.block.id && <CopyButton value={entryLink(ctx.entry,props.block,props.path)} title="Copy link to nested block"/>}{body}</div> : body;
 }
 
 function BlockInner({ block, entryId, path = [], blockKey, onBlockAction, markers, onEntryChanged, expandRef }: BlockRendererProps) {
@@ -85,7 +91,8 @@ function BlockInner({ block, entryId, path = [], blockKey, onBlockAction, marker
     case 'divider':
       return <hr className="block-divider" />;
     case 'alert':
-      return <AlertBlock block={block} entryId={entryId} blockKey={blockKey} />;
+      return <AlertBlock block={block} entryId={entryId} blockKey={block.id ?? blockKey ?? path.join('.')} expandRef={expandRef}
+        onAction={onBlockAction ? (i, p) => onBlockAction(path,i,p) : undefined} />;
     case 'image':
       return <ImageBlock block={block} />;
     case 'diff':
@@ -97,7 +104,10 @@ function BlockInner({ block, entryId, path = [], blockKey, onBlockAction, marker
     case 'timeline':
       return <TimelineBlock block={block} />;
     case 'tabs':
-      return <TabsBlock block={block} entryId={entryId} />;
+      return <TabsBlock {...{block,entryId,path,onBlockAction,markers,onEntryChanged,expandRef}} />;
+    case 'question':
+    case 'reviewList':
+      return <WorkflowBlock block={block} path={path} />;
     case 'stat':
       return <StatBlock block={block} />;
     case 'file':

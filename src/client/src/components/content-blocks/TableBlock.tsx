@@ -1,7 +1,8 @@
 import { useState, useMemo } from 'react';
 import { ChevronUp, ChevronDown, ChevronsUpDown, Search } from 'lucide-react';
 import type { ContentBlock, RichCell } from '../../types';
-import { RichCellView, richCellText } from '../RichCellView';
+import { RichCellView } from '../RichCellView';
+import { richCellText } from '../../utils/richCellText';
 
 interface Props {
   block: ContentBlock;
@@ -19,7 +20,7 @@ type SortDir = 'asc' | 'desc' | null;
  */
 export function TableBlock({ block }: Props) {
   const columns = block.columns ?? [];
-  const rows = block.rows ?? [];
+  const rows = useMemo(() => block.rows ?? [], [block.rows]);
 
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>(null);

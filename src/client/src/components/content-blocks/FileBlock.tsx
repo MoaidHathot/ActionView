@@ -18,7 +18,6 @@ export function FileBlock({ block }: Props) {
   const rawUrl = block.url ?? (typeof block.body === 'string' ? block.body : '');
   const url = rewriteImageUrl(rawUrl);
   const filename = block.filename ?? guessFilename(rawUrl) ?? 'download';
-  const Icon = pickIcon(block.mimeType, filename);
 
   if (!url) {
     return (
@@ -32,7 +31,7 @@ export function FileBlock({ block }: Props) {
     <div className="block-file">
       {block.label && <h4 className="block-label">{block.label}</h4>}
       <a className="file-card" href={url} download={filename} target="_blank" rel="noopener noreferrer">
-        <span className="file-card-icon"><Icon size={28} /></span>
+        <span className="file-card-icon">{fileIcon(block.mimeType, filename)}</span>
         <span className="file-card-meta">
           <span className="file-card-name">{filename}</span>
           <span className="file-card-sub">
@@ -57,16 +56,16 @@ function guessFilename(url: string): string | null {
   }
 }
 
-function pickIcon(mime: string | undefined, filename: string) {
+function fileIcon(mime: string | undefined, filename: string) {
   const ext = (filename.match(/\.([^./\\]+)$/)?.[1] ?? '').toLowerCase();
   const m = (mime ?? '').toLowerCase();
-  if (m.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'ico'].includes(ext)) return FileImage;
-  if (m.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext)) return FileVideo;
-  if (m.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) return FileAudio;
-  if (m.startsWith('text/') || ['txt', 'log', 'md', 'rtf'].includes(ext)) return FileText;
-  if (['zip', 'tar', 'gz', '7z', 'rar', 'bz2', 'xz'].includes(ext)) return FileArchive;
-  if (['js', 'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'cs', 'java', 'cpp', 'c', 'h', 'sh', 'ps1', 'json', 'yaml', 'yml', 'xml', 'html', 'css', 'sql'].includes(ext)) return FileCode;
-  return FileIcon;
+  if (m.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'ico'].includes(ext)) return <FileImage size={28}/>;
+  if (m.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext)) return <FileVideo size={28}/>;
+  if (m.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) return <FileAudio size={28}/>;
+  if (m.startsWith('text/') || ['txt', 'log', 'md', 'rtf'].includes(ext)) return <FileText size={28}/>;
+  if (['zip', 'tar', 'gz', '7z', 'rar', 'bz2', 'xz'].includes(ext)) return <FileArchive size={28}/>;
+  if (['js', 'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'cs', 'java', 'cpp', 'c', 'h', 'sh', 'ps1', 'json', 'yaml', 'yml', 'xml', 'html', 'css', 'sql'].includes(ext)) return <FileCode size={28}/>;
+  return <FileIcon size={28}/>;
 }
 
 function formatSize(bytes: number): string {

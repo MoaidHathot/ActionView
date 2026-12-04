@@ -53,25 +53,17 @@ export function EntrySearch({ containerRef, open, onOpen }: Props) {
 
   // Highlight matches whenever the query (or the container's contents) change
   useEffect(() => {
-    if (!open) {
-      clearHighlights(containerRef.current);
-      setHitCount(0);
-      return;
-    }
-    if (!query.trim()) {
-      clearHighlights(containerRef.current);
-      setHitCount(0);
-      setHitIndex(0);
-      return;
-    }
-    const hits = highlightAll(containerRef.current, query);
-    setHitCount(hits);
-    setHitIndex((prev) => {
-      const next = hits === 0 ? 0 : Math.min(prev, hits - 1);
-      activateHit(containerRef.current, next);
-      return next;
+    const root = containerRef.current;
+    const frame = requestAnimationFrame(() => {
+      const hits = open && query.trim() ? highlightAll(root, query) : 0;
+      setHitCount(hits);
+      setHitIndex(prev => {
+        const next = hits ? Math.min(prev,hits-1) : 0;
+        if (hits) activateHit(root,next);
+        return next;
+      });
     });
-    return () => { /* highlights cleared by next run or close */ };
+    return () => { cancelAnimationFrame(frame); clearHighlights(root); };
   }, [query, open, containerRef]);
 
   const jump = useCallback((delta: number) => {

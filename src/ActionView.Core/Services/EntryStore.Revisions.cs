@@ -61,7 +61,7 @@ public sealed partial class EntryStore
     // under the entry lock, never an action, a whole edit, or an entire batch.
     private static readonly int[] FileRetryDelaysMs = [50, 150, 350, 750];
 
-    private static void RetryFileTransition(string path, Action transition)
+    internal static void RetryFileTransition(string path, Action transition)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -77,6 +77,7 @@ public sealed partial class EntryStore
 
     private void WriteEntryFile(string path, Entry entry, string? backup = null)
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Guid.NewGuid():N}.tmp");
         try
         {
@@ -102,8 +103,8 @@ public sealed partial class EntryStore
         if (previous is null) WriteEntryFile(path, next);
         else
         {
-            if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(previous, WriteOptions),
-                JsonSerializer.SerializeToElement(next, WriteOptions)))
+            if (JsonElement.DeepEquals(JsonSerializer.SerializeToElement(previous.ContentEdition(), WriteOptions),
+                JsonSerializer.SerializeToElement(next.ContentEdition(), WriteOptions)))
             {
                 _activeCache[next.Id] = previous;
                 return previous;
@@ -140,16 +141,16 @@ public sealed partial class EntryStore
         return revisions.OrderByDescending(r => r.Info.Number);
     }
 
-    public List<EntryRevisionInfo>? GetRevisions(string id, bool archived = false) => !IsValidId(id) ? null : WithEntryLock(id, () =>
+    public List<EntryRevisionInfo>? GetRevisions(string id, bool archived = false, DateTimeOffset? instance = null) => !IsValidId(id) ? null : WithEntryLock(id, () =>
     {
-        var entry = archived ? GetArchivedEntry(id) : ReadActive(id);
+        var entry = archived ? ArchivedInstance(id,instance) : ReadActive(id);
         if (entry is null) return null;
         return RevisionFiles(entry).Select(r => r.Info).Prepend(new(entry.Revision, RevisionTime(entry))).ToList();
     });
 
-    public Entry? GetRevision(string id, int number, bool archived = false) => !IsValidId(id) ? null : WithEntryLock(id, () =>
+    public Entry? GetRevision(string id, int number, bool archived = false, DateTimeOffset? instance = null) => !IsValidId(id) ? null : WithEntryLock(id, () =>
     {
-        var entry = archived ? GetArchivedEntry(id) : ReadActive(id);
+        var entry = archived ? ArchivedInstance(id,instance) : ReadActive(id);
         if (entry is null || number <= 0 || number > entry.Revision) return null;
         if (number == entry.Revision) return entry;
         var path = RevisionFiles(entry).FirstOrDefault(r => r.Info.Number == number).Path;

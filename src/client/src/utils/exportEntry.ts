@@ -89,6 +89,8 @@ function blockToMarkdown(block: ContentBlock, depth = 0): string {
   switch (block.type) {
     case 'markdown':
       return label + (typeof block.body === 'string' ? block.body : '');
+    case 'question': return label + String(block.body ?? '') + '\n\n' + (block.fields ?? []).map(f=>`- ${f.label}`).join('\n');
+    case 'reviewList': return label + (block.items ?? []).map(i=>`- **${i.title}**: ${i.body}`).join('\n');
     case 'code': {
       const code = typeof block.body === 'string' ? block.body : String(block.body ?? '');
       const lang = block.language ?? '';

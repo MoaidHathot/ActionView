@@ -50,7 +50,7 @@ function VersionPair({ entry, versions }: { entry: Entry; versions: EntryRevisio
   const key = `${from}:${to}`;
   useEffect(() => {
     let active = true;
-    const load = (n: number) => n === entry.revision ? Promise.resolve(entry) : api.getRevision(entry.id, n, entry.status === 'archived');
+    const load = (n: number) => n === entry.revision ? Promise.resolve(entry) : api.getRevision(entry.id, n, entry.status === 'archived',entry.receivedAt);
     Promise.all([load(from), load(to)]).then(pair => { if (active) setResult({ key, pair }); })
       .catch(() => { if (active) setResult({ key, error: 'Could not load this version. Reopen Changes to refresh the list.' }); });
     return () => { active = false; };
@@ -73,10 +73,10 @@ function VersionList({ entry }: { entry: Entry }) {
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    api.getRevisions(entry.id, entry.status === 'archived').then(data => { if (active) setVersions(data); })
+    api.getRevisions(entry.id, entry.status === 'archived',entry.receivedAt).then(data => { if (active) setVersions(data); })
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [entry.id, entry.status]);
+  }, [entry.id, entry.status, entry.receivedAt]);
   return <div className="revision-panel">
     {error ? <p role="alert">Could not load versions. Close and reopen Changes to retry.</p> : !versions ? <p role="status">Loading versions…</p>
       : versions.length > 1 ? <VersionPair entry={entry} versions={versions} /> : <p>No previous versions are available.</p>}

@@ -19,7 +19,7 @@ public static class BlockPath
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
-        var parts = raw.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var parts = raw.Split('.', StringSplitOptions.TrimEntries);
         if (parts.Length == 0) return null;
 
         var result = new List<int>(parts.Length);
@@ -42,11 +42,18 @@ public static class BlockPath
 
         List<ContentBlock>? level = entry.Content;
         ContentBlock? block = null;
-        foreach (var idx in path)
+        for (var cursor = 0; cursor < path.Count; cursor++)
         {
+            var idx = path[cursor];
             if (level is null || idx < 0 || idx >= level.Count) return null;
             block = level[idx];
             level = block.Children;
+            if (block.Type == ContentBlockType.Tabs && cursor + 1 < path.Count)
+            {
+                var tab = path[++cursor];
+                if (block.Tabs is null || tab < 0 || tab >= block.Tabs.Count || cursor + 1 == path.Count) return null;
+                level = block.Tabs[tab].Children;
+            }
         }
         return block;
     }

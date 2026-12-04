@@ -101,6 +101,7 @@ public static class EntryFiltering
     public static IEnumerable<Entry> Apply(IEnumerable<Entry> entries, FilterCriteria criteria)
     {
         var query = entries;
+        if (!string.IsNullOrWhiteSpace(criteria.Lane)) query = query.Where(e => e.Workflow is not null && WorkflowEngine.Summary(e).Lanes.Contains(criteria.Lane));
 
         if (!string.IsNullOrWhiteSpace(criteria.Type))
             query = query.Where(e => e.Type.Equals(criteria.Type, StringComparison.OrdinalIgnoreCase));
