@@ -134,8 +134,8 @@ export function EntryList({
           <div className="entry-list-item-header">
             {entry.pinned && <Pin size={12} className="pin-icon" />}
             {Icon && <Icon size={14} />}
-            {selectionMode ? <span className="entry-list-item-title">{entry.title}</span> :
-              <button type="button" className="entry-list-item-title entry-open" title={entry.title}
+            {selectionMode ? <span className="entry-list-item-title" dir="auto">{entry.title}</span> :
+              <button type="button" className="entry-list-item-title entry-open" dir="auto" title={entry.title}
                 onClick={e => { e.stopPropagation(); onSelect(entry); }}>{entry.title}</button>}
           </div>
           {entry.subtitle && (

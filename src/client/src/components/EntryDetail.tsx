@@ -224,7 +224,7 @@ export function EntryDetail({
         <div className="entry-detail-header">
           <button className="back-to-list" onClick={onBack}><ArrowLeft size={14} /> Back to entries</button>
           <div className="entry-detail-title-row">
-            <h2>{entry.title}</h2>
+            <h2 dir="auto">{entry.title}</h2>
             <div className="entry-detail-title-actions">
               <button
                 className={`icon-btn ${searchOpen ? 'active' : ''}`}

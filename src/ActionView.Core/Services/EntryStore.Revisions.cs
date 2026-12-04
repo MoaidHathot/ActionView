@@ -37,11 +37,14 @@ public sealed partial class EntryStore
 
     private static DateTimeOffset RevisionTime(Entry entry) => entry.RevisedAt ?? entry.ReceivedAt ?? entry.CreatedAt;
 
-    private Entry? ReadActive(string id)
+    private Entry? ReadActive(string id) => ReadCanonicalActiveFile(Path.Combine(ActiveDir, id + ".json"));
+
+    /// <summary>Active files are addressed by their filename. A sync conflict copy is not a second entry.</summary>
+    public static Entry? ReadCanonicalActiveFile(string path)
     {
-        var entry = ReadEntryFile(Path.Combine(ActiveDir, id + ".json"));
-        if (entry is not null && !IdComparer.Equals(id, entry.Id))
-            throw new JsonException("Active entry ID does not match its file name.");
+        var entry = ReadEntryFile(path);
+        if (entry is not null && (!IsValidId(entry.Id) || !IdComparer.Equals(Path.GetFileNameWithoutExtension(path), entry.Id)))
+            throw new JsonException("Active entry ID does not match its filename. Check for a sync conflict copy; the file was left untouched.");
         return entry;
     }
 

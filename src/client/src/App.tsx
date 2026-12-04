@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, type SetStateAction 
 import { Activity, Clock, FileText, Wifi, WifiOff, ListChecks, Sun, Moon, X } from 'lucide-react';
 import type { Entry, DashboardStats, EntryFilters, SortOption, ClientConfig, ViewCounts } from './types';
 import type { UndoItem } from './utils/undoItem';
-import { api } from './api/client';
+import { api, ApiError } from './api/client';
 import { useSignalR } from './hooks/useSignalR';
 import { useActionJobs } from './context/actionJobs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -79,6 +79,7 @@ export default function App() {
     setSelectedIds(new Set());
     setBatchFeedback(null);
     setLoadError(false);
+    setLinkError('');
     setSelectedEntry(null);
     if(new URLSearchParams(location.search).has('entry'))history.replaceState(null,'',location.pathname);
     setFilterState(next);
@@ -207,7 +208,7 @@ export default function App() {
   const handleSelectEntry = useCallback(async (entry: Entry) => {
     const request = ++detailRequest.current;
     try {
-      const fullEntry = await api.getEntry(entry.id);
+      const fullEntry = await api.getEntry(entry.id, entry.receivedAt);
       if (request !== detailRequest.current) return;
       const laneTarget=filters.lane?fullEntry.workflow?.summary.nextByLane?.[filters.lane]:null;
       const dest=new URL(entryLink(fullEntry));if(laneTarget){const [block,item]=laneTarget.split('/');dest.searchParams.set('block',block);if(item)dest.searchParams.set('item',item);}
@@ -218,6 +219,15 @@ export default function App() {
         setStats((prev) => prev ? { ...prev, totalPending: Math.max(0, prev.totalPending - 1), totalViewed: prev.totalViewed + 1 } : prev);
       }
     } catch (err) {
+      if (request !== detailRequest.current) return;
+      setSelectedEntry(null);
+      history.replaceState(null, '', location.pathname);
+      if (err instanceof ApiError && err.status === 404) {
+        setLinkError(`“${entry.title}” is no longer active. Refreshing the list; archived entries can be opened in History.`);
+        setReloadGeneration(n => n + 1);
+      } else {
+        setLinkError(`Could not open “${entry.title}”. Try again or check the server log.`);
+      }
       console.error('Failed to load entry:', err);
     }
   }, [filters.lane]);
@@ -508,6 +518,8 @@ export default function App() {
                   <ListChecks size={14} /> {selectionMode ? 'Done' : 'Select'}
                 </button>
               </div>
+              {linkError && <div role="alert" className="batch-message">{linkError}
+                <button className="icon-btn" aria-label="Dismiss entry message" onClick={()=>setLinkError('')}><X size={12}/></button></div>}
               {batchFeedback && <div className="batch-message">
                 <span role="status">{batchFeedback.message}</span>
                 {batchFeedback.batchId && <a href={`/api/batches/${batchFeedback.batchId}`} target="_blank" rel="noreferrer">Per-entry receipt</a>}
@@ -559,7 +571,7 @@ export default function App() {
               ) : (
                 <div className="no-selection">
                   <Activity size={48} strokeWidth={1} />
-                  <p>{linkError||'Select an entry to review'}</p>
+                  <p>Select an entry to review</p>
                   <p className="subtle">Press <kbd>?</kbd> for keyboard shortcuts</p>
                 </div>
               )}

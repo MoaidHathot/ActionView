@@ -581,6 +581,8 @@ data/
   errors/    # Invalid entries with .error.txt companion files
 ```
 
+In `active/`, an entry with ID `abc` must be named `abc.json`. ActionView ignores sync conflict copies whose filename disagrees with the stored ID, without deleting their contents. To recover one, compare its `id` and `receivedAt` with the active and archived instances. Rename the intended active copy only if its canonical filename is free; do not overwrite an existing entry to resolve a conflict.
+
 ## Samples
 
 The `samples/` directory contains example entries demonstrating different use cases:

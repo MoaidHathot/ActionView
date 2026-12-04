@@ -6,6 +6,11 @@ import type {
 
 const API_BASE = '/api';
 
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) { super(`HTTP ${status}: ${message}`); this.status = status; }
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -16,7 +21,7 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const errorBody = await res.text().catch(() => '');
-    throw new Error(`HTTP ${res.status}: ${errorBody || res.statusText}`);
+    throw new ApiError(res.status, errorBody || res.statusText);
   }
   if (res.status === 204) return undefined as T;
   return res.json();

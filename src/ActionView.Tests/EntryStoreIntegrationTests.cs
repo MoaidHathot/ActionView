@@ -186,6 +186,28 @@ public class EntryStoreIntegrationTests : IDisposable
 
     // --- Active Entry Tests ---
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Restart_DoesNotAdvertiseOrReplaceAnEntryFromASyncConflictCopy(bool keepCanonical)
+    {
+        var entry = _store.IngestEntry(CreateSampleEntry("Canonical video"))!;
+        var file = Path.Combine(_tempDir, "active", entry.Id + ".json");
+        var alias = Path.Combine(_tempDir, "active", entry.Id + "-other-device.json");
+        File.WriteAllText(alias, File.ReadAllText(file).Replace("Canonical video", "Conflicting video"));
+        if (!keepCanonical) File.Delete(file);
+
+        using var restarted = new EntryStore(_tempDir, NullLogger<EntryStore>.Instance);
+        if (keepCanonical)
+        {
+            var listed = Assert.Single(restarted.GetActiveEntries());
+            Assert.Equal("Canonical video", listed.Title);
+            Assert.Equal(listed.Title, restarted.MarkViewed(listed.Id)!.Title);
+        }
+        else Assert.Empty(restarted.GetActiveEntries());
+        Assert.True(File.Exists(alias)); // preserve the conflict for explicit recovery
+    }
+
     [Fact]
     public void GetActiveEntries_ReturnsAllActiveEntries()
     {
@@ -221,6 +243,18 @@ public class EntryStoreIntegrationTests : IDisposable
     }
 
     // --- Mark Viewed Tests ---
+
+    [Fact]
+    public void MissingFileOnOpen_EvictsOnlyTheStaleRow()
+    {
+        var entry = _store.IngestEntry(CreateSampleEntry("Removed on another device"))!;
+        var other = _store.IngestEntry(CreateSampleEntry("Still active"))!;
+        File.Delete(Path.Combine(_tempDir, "active", entry.Id + ".json"));
+        Assert.Null(_store.MarkViewed(entry.Id, entry.ReceivedAt));
+        Assert.Equal(other.Id, Assert.Single(_store.GetActiveEntries()).Id);
+        Assert.Null(_store.MarkViewed(other.Id, other.ReceivedAt!.Value.AddSeconds(-1)));
+        Assert.Equal(EntryStatus.Pending, _store.GetEntry(other.Id)!.Status);
+    }
 
     [Fact]
     public void MarkViewed_UpdatesStatus()

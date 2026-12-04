@@ -104,6 +104,8 @@ Examples for each: [references/content-blocks.md](references/content-blocks.md).
 
 ## Compose for the reviewer
 
+**For scheduled reports, publish and continue.** Use `stat`, `table`, `keyValue`, `section`, media, and source links to make the result useful immediately. Preserve existing actions and describe their effects with `effect`. Use `evidence.observedAt` only when you have the actual source observation time. Don't turn an informational tracker into a `question` or `reviewList`, or add a human-response wait, unless the workflow explicitly requires a handoff.
+
 - **Lead with the decision.** For an inbox digest, show what needs attention and why. Use a few adjacent `stat` blocks for headline counts, a `table` for comparable items, and a `section` for each item that needs its own explanation or actions. Avoid repeating the whole table as expanded detail or giving every zero a headline.
 - **Keep supporting metadata one click away.** A `keyValue` is part of `content` and is visible by default. There is no top-level `metadata` bag. To start collapsed, put this block in `content` (the flag belongs on the **section**):
 
@@ -202,5 +204,6 @@ See [references/templates.md](references/templates.md).
 - **OnSuccess defaults to `archive`** and is applied when the background job **succeeds**. If the user should keep seeing the entry after acting (e.g., the section's "Post Comment" doesn't end the review), set `"onSuccess": "keep"`.
 - **Don't bake user-editable content into command args.** If the user needs to edit a value, either declare a `parameter` with `default` set to your draft, or mark the content block `"editable": true` and reference it with `{{content.self}}`/`{{content.ID}}` — never hard-code the draft into `args`/`body` strings.
 - **Pick a meaningful `source`.** It appears in the UI and is filterable. Use the producing tool's name (e.g., `"github-pr-bot"`, `"datadog-alerts"`).
+- **Republish an active stable ID directly.** Do not delete the previous entry first: that discards its revisions and can leave the queue empty if submission fails. Write inputs to `inbox` (or use the CLI/API), never to `active` under an arbitrary filename. In a synced queue, a device-suffixed conflict file is not a second addressable entry.
 - **Tags and `type` power saved views.** The dashboard can split the queue into lanes (e.g. Work vs Personal) by tag and/or type, with Any/All tag matching. Consistent `tags`/`type` make those views useful and let the user — or you, via `list_entries` (`view=`, `tags=`, `tagMode=`) — filter to one lane in a click.
 - **Local images need a consumer-side allowlist.** `file://` URLs in `image` blocks or markdown bodies only render if the directory holding the file is listed in the user's `actionview.json` under `fileAccess.allowedRoots`. If you're publishing entries that point at host-local files, either (a) write the images into a directory you know is already allowlisted, (b) document the path the user needs to add, or (c) prefer `http(s)://` / `data:` URLs to avoid the coordination entirely. See [references/content-blocks.md](references/content-blocks.md#image).

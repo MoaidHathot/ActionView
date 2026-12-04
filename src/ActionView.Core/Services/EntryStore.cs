@@ -141,7 +141,7 @@ public sealed partial class EntryStore : IDisposable
         {
             try
             {
-                var entry = ReadEntryFile(file);
+                var entry = ReadCanonicalActiveFile(file);
                 if (entry is not null)
                 {
                     _activeCache[entry.Id] = entry;
@@ -434,7 +434,12 @@ public sealed partial class EntryStore : IDisposable
     private Entry? ChangeQueueState(string id, Func<Entry, bool> change, DateTimeOffset? expectedInstance=null) => !IsValidId(id) ? null : WithEntryLock(id, () =>
     {
         var entry = ReadActive(id);
-        if (entry is null || (expectedInstance.HasValue && entry.ReceivedAt!=expectedInstance)) return null;
+        if (entry is null)
+        {
+            if (_activeCache.TryRemove(id, out var missing)) EntriesExternallyDeleted?.Invoke([missing.Id]);
+            return null;
+        }
+        if (expectedInstance.HasValue && entry.ReceivedAt!=expectedInstance) return null;
         if (change(entry)) WriteEntryFile(Path.Combine(ActiveDir, id + ".json"), entry);
         _activeCache[id] = entry;
         return entry;

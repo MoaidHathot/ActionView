@@ -37,9 +37,14 @@ rootCommand.AddGlobalOption(configOption);
 // Helper to resolve an entry file by full or partial ID
 static string? ResolveEntryFile(string activeDir, string id)
 {
+    static bool IsCanonical(string file)
+    {
+        try { return EntryStore.ReadCanonicalActiveFile(file) is not null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
     if (!EntryStore.IsValidId(id)) { Console.Error.WriteLine("Invalid entry ID."); return null; }
     var filePath = Path.Combine(activeDir, $"{id}.json");
-    if (File.Exists(filePath)) return filePath;
+    if (File.Exists(filePath) && IsCanonical(filePath)) return filePath;
 
     // Try partial match
     if (!Directory.Exists(activeDir)) return null;
@@ -47,6 +52,7 @@ static string? ResolveEntryFile(string activeDir, string id)
     var candidates = Directory.EnumerateFiles(activeDir, "*.json")
         .Where(f => Path.GetFileNameWithoutExtension(f)!
             .StartsWith(id, StringComparison.OrdinalIgnoreCase))
+        .Where(IsCanonical)
         .ToList();
 
     if (candidates.Count == 1) return candidates[0];
@@ -405,21 +411,8 @@ listCommand.SetHandler((InvocationContext ctx) =>
         return;
     }
 
-    var entries = new List<Entry>();
-    foreach (var file in Directory.EnumerateFiles(activeDir, "*.json"))
-    {
-        try
-        {
-            var json = File.ReadAllText(file);
-            var entry = JsonSerializer.Deserialize<Entry>(json, jsonReadOptions);
-            if (entry is not null)
-                entries.Add(entry);
-        }
-        catch
-        {
-            // Skip malformed files
-        }
-    }
+    using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance);
+    var entries = store.GetActiveEntries();
 
     var criteria = EntryFiltering.ResolveCriteria(
         config.Views, config.TagMatchMode, view,
@@ -834,12 +827,13 @@ var statsCommand = new Command("stats", "Show dashboard statistics");
 statsCommand.SetHandler((string? configPath) =>
 {
     var config = ConfigLoader.Load(configPath);
-    var activeDir = Path.Combine(config.DataDirectory, "active");
     var archiveDir = Path.Combine(config.DataDirectory, "archive");
     var inboxDir = Path.Combine(config.DataDirectory, "inbox");
     var templatesDir = Path.Combine(config.DataDirectory, "templates");
 
-    var activeCount = Directory.Exists(activeDir) ? Directory.EnumerateFiles(activeDir, "*.json").Count() : 0;
+    using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance);
+    var entries = store.GetActiveEntries();
+    var activeCount = entries.Count;
     var archiveCount = Directory.Exists(archiveDir) ? Directory.EnumerateFiles(archiveDir, "*.json").Count() : 0;
     var inboxCount = Directory.Exists(inboxDir) ? Directory.EnumerateFiles(inboxDir, "*.json").Count() : 0;
     var templateCount = Directory.Exists(templatesDir) ? Directory.EnumerateFiles(templatesDir, "*.json").Count() : 0;
@@ -855,18 +849,6 @@ statsCommand.SetHandler((string? configPath) =>
 
     if (activeCount > 0)
     {
-        var entries = new List<Entry>();
-        foreach (var file in Directory.EnumerateFiles(activeDir, "*.json"))
-        {
-            try
-            {
-                var json = File.ReadAllText(file);
-                var entry = JsonSerializer.Deserialize<Entry>(json, jsonReadOptions);
-                if (entry is not null) entries.Add(entry);
-            }
-            catch { }
-        }
-
         var byType = entries.GroupBy(e => e.Type).OrderByDescending(g => g.Count());
         var bySeverity = entries.GroupBy(e => e.Severity).OrderByDescending(g => g.Key);
         var pinnedCount = entries.Count(e => e.Pinned);
