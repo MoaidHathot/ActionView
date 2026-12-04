@@ -237,6 +237,8 @@ The server exposes these endpoints:
 | `GET` | `/api/files?path={path}` | Serve a local file referenced by an entry. Gated by `fileAccess.allowedRoots` in `actionview.json`. |
 | `GET` | `/api/entries/{id}/export?format={md\|html\|json}` | Export an entry (active or archived) as Markdown, HTML, or raw JSON for archiving / printing. |
 
+Batch archive handles each ID independently. Its response includes `dismissed`, `total`, `skipped` (no longer active), and `failures` (`id`, `code`, `message`). The dashboard keeps failed entries selected for retry. A brief Windows file lock is retried automatically; if access is still denied, check whether a sync client is busy or the queue folders are writable.
+
 A SignalR hub is available at `/hubs/entries` and broadcasts `EntriesAdded`, `EntryUpdated`, `EntryArchived`, `EntryDeleted`, `ConfigChanged` (config hot-reload), and the action-job lifecycle events `ActionJobStarted`, `ActionJobProgress`, and `ActionJobFinished`.
 
 ## Validation

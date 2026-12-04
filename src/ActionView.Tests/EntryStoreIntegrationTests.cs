@@ -290,6 +290,64 @@ public class EntryStoreIntegrationTests : IDisposable
         Assert.Null(result);
     }
 
+    [Fact]
+    public async Task ArchiveBatch_ContinuesAfterStorageFailure_AndOnlyFailedEntryNeedsRetry()
+    {
+        var first = _store.IngestEntry(CreateSampleEntry("First"))!;
+        var blocked = _store.IngestEntry(CreateSampleEntry("Blocked"))!;
+        var last = _store.IngestEntry(CreateSampleEntry("Last"))!;
+        var obstruction = Path.Combine(_tempDir, "archive", blocked.Id + ".json");
+        Directory.CreateDirectory(obstruction); // The staged file cannot be renamed onto a directory.
+        var outcome = new EntryOutcome { Action = "Dismissed", Success = true };
+
+        var notified = new List<string>();
+        var result = await _store.ArchiveBatchAsync([first.Id, blocked.Id, "already-gone", last.Id], outcome,
+            entry => { notified.Add(entry.Id); return Task.CompletedTask; });
+
+        Assert.Equal([first.Id, last.Id], notified);
+        Assert.Equal(4, result.Total);
+        Assert.Equal(2, result.Dismissed);
+        Assert.Equal(1, result.Skipped);
+        Assert.Equal(blocked.Id, Assert.Single(result.Failures).Id);
+        Assert.Equal(blocked.Id, Assert.Single(_store.GetActiveEntries()).Id);
+        Assert.True(File.Exists(Path.Combine(_tempDir, "active", blocked.Id + ".json")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tempDir, "archive"), "*.tmp"));
+        Directory.Delete(obstruction);
+
+        var retried = await _store.ArchiveBatchAsync([blocked.Id], outcome);
+        Assert.Equal(1, retried.Dismissed);
+        Assert.Empty(retried.Failures);
+        Assert.Empty(_store.GetActiveEntries());
+        Assert.Equal(3, _store.GetArchivedEntries().Count);
+    }
+
+    [Fact]
+    public async Task ArchiveEntry_RetriesBriefWindowsRenameConflict()
+    {
+        if (!OperatingSystem.IsWindows()) return; // Windows sharing modes block rename; Unix permits it.
+        var entry = _store.IngestEntry(CreateSampleEntry("New edition"))!;
+        var dir = Path.Combine(_tempDir, "archive");
+        var target = Path.Combine(dir, entry.Id + ".json");
+        File.Copy(Path.Combine(_tempDir, "active", entry.Id + ".json"), target);
+        using var holder = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(dir, "*.tmp");
+        watcher.Created += (_, _) => staged.TrySetResult();
+        watcher.EnableRaisingEvents = true;
+
+        var task = Task.Run(() => _store.ArchiveEntry(entry.Id, new EntryOutcome { Action = "Dismissed" }));
+        try
+        {
+            await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(150); // hold across the initial move, then allow an atomic retry
+        }
+        finally { holder.Dispose(); }
+        Assert.Equal(entry.Id, (await task)!.Id);
+        Assert.Equal(EntryStatus.Archived, _store.GetArchivedEntry(entry.Id)!.Status);
+        Assert.Null(_store.GetEntry(entry.Id));
+        Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+    }
+
     // --- Delete Tests ---
 
     [Fact]

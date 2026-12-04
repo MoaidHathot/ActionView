@@ -343,11 +343,19 @@ export interface EntryUpdateRequest {
   priority?: number;
 }
 
+export interface BatchItemFailure {
+  id: string;
+  code: string;
+  message: string;
+}
+
 export interface BatchResult {
   dismissed?: number;
   deleted?: number;
   succeeded?: number;
   failed?: number;
+  skipped?: number;
+  failures?: BatchItemFailure[];
   total: number;
 }
 

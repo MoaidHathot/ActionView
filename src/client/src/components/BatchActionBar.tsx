@@ -1,11 +1,17 @@
 import { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
+import type { BatchItemFailure } from '../types';
+
+export interface BatchFeedback {
+  message: string;
+  failures: BatchItemFailure[];
+}
 
 interface Props {
   ids: string[];
   commonActions: string[];
-  onComplete: (message: string) => void;
+  onComplete: (feedback: BatchFeedback) => void;
 }
 
 export function BatchActionBar({ ids, commonActions, onComplete }: Props) {
@@ -25,7 +31,12 @@ export function BatchActionBar({ ids, commonActions, onComplete }: Props) {
         ? await api.batchDelete(ids) : await api.batchAction(ids, label!);
       const done = result.dismissed ?? result.deleted ?? result.succeeded ?? 0;
       const verb = operation === 'archive' ? 'Archived' : operation === 'delete' ? 'Deleted' : `Ran “${label}” on`;
-      onComplete(`${verb} ${done} of ${count} selected ${count === 1 ? 'entry' : 'entries'}.${done < count ? ` ${count - done} skipped or failed.` : ''}`);
+      const failures = result.failures ?? [];
+      let message = `${verb} ${done} of ${count} selected ${count === 1 ? 'entry' : 'entries'}.`;
+      if (result.skipped) message += ` ${result.skipped} no longer active.`;
+      if (failures.length) message += ` ${failures.length} failed.`;
+      if (result.skipped === undefined && !failures.length && done < count) message += ` ${count - done} skipped or failed.`;
+      onComplete({ message, failures });
     } catch (err) {
       setError(`Could not complete the batch: ${err instanceof Error ? err.message : String(err)}`);
     } finally { setBusy(false); }

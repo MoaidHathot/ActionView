@@ -1967,6 +1967,9 @@ button.view-pill {
 .batch-message, .filter-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 12px; font-size: 12px; overflow-wrap: anywhere; }
 .batch-message { justify-content: space-between; background: var(--bg-hover); color: var(--text-heading); }
 .batch-error { color: var(--danger); overflow-wrap: anywhere; }
+.batch-failures { width: 100%; }
+.batch-failures summary { cursor: pointer; }
+.batch-failures ul { padding-inline-start: 1.4em; max-height: 10rem; overflow: auto; }
 .back-to-list { display: none; }
 
 .select-all-btn {

@@ -15,7 +15,7 @@ import { TemplatesView } from './components/TemplatesView';
 import { FilterBar } from './components/FilterBar';
 import { ViewBar } from './components/ViewBar';
 import { useViews, useViewBinding } from './hooks/useViews';
-import { BatchActionBar } from './components/BatchActionBar';
+import { BatchActionBar, type BatchFeedback } from './components/BatchActionBar';
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { ToastContainer, useToasts } from './components/ToastContainer';
 import { UndoToastContainer } from './components/UndoToast';
@@ -44,7 +44,7 @@ export default function App() {
   // Batch selection state
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [batchMessage, setBatchMessage] = useState('');
+  const [batchFeedback, setBatchFeedback] = useState<BatchFeedback | null>(null);
   const [loadedScope, setLoadedScope] = useState('');
   const [loadError, setLoadError] = useState(false);
   const [reloadGeneration, setReloadGeneration] = useState(0);
@@ -56,7 +56,7 @@ export default function App() {
     activeRequest.current?.abort();
     ++detailRequest.current;
     setSelectedIds(new Set());
-    setBatchMessage('');
+    setBatchFeedback(null);
     setLoadError(false);
     setFilterState(next);
   }, []);
@@ -266,10 +266,13 @@ export default function App() {
     setSelectionMode(false);
   }, []);
 
-  const handleBatchComplete = useCallback((message: string) => {
-    setBatchMessage(message);
-    setSelectedIds(new Set());
-    setSelectionMode(false);
+  const handleBatchComplete = useCallback((feedback: BatchFeedback) => {
+    setBatchFeedback(feedback);
+    const retryIds = new Set(feedback.failures.map(f => f.id));
+    // Keep only failures that are still selected in the current filter. Never reselect
+    // entries that disappeared, were unchecked, or belonged to a previous filter.
+    setSelectedIds(prev => new Set([...prev].filter(id => retryIds.has(id))));
+    if (!retryIds.size) setSelectionMode(false);
     setReloadGeneration(n => n + 1); // refresh the current query, even if it changed mid-request
   }, []);
 
@@ -460,12 +463,18 @@ export default function App() {
                   {selectedRows.length === entries.length ? 'Deselect all' : entries.length === 1 ? 'Select 1 match' : `Select all ${entries.length} matches`}
                 </button>}
                 <button className="queue-select" aria-pressed={selectionMode} title="Select entries for batch operations (s)"
-                  onClick={() => { if (selectionMode) handleClearSelection(); else { setSelectionMode(true); setBatchMessage(''); } }}>
+                  onClick={() => { if (selectionMode) handleClearSelection(); else { setSelectionMode(true); setBatchFeedback(null); } }}>
                   <ListChecks size={14} /> {selectionMode ? 'Done' : 'Select'}
                 </button>
               </div>
-              {batchMessage && <div role="status" className="batch-message">{batchMessage}
-                <button className="icon-btn" aria-label="Dismiss batch result" onClick={() => setBatchMessage('')}><X size={12} /></button></div>}
+              {batchFeedback && <div className="batch-message">
+                <span role="status">{batchFeedback.message}</span>
+                <button className="icon-btn" aria-label="Dismiss batch result" onClick={() => setBatchFeedback(null)}><X size={12} /></button>
+                {batchFeedback.failures.length > 0 && <details className="batch-failures">
+                  <summary>Why entries failed</summary>
+                  <ul>{batchFeedback.failures.map(f => <li key={f.id}><strong>{f.id}</strong>: {f.message}</li>)}</ul>
+                </details>}
+              </div>}
               {selectionMode && ready && (
                 <BatchActionBar
                   ids={selectedRows.map(e => e.id)}

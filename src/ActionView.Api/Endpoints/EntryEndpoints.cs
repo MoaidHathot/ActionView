@@ -426,23 +426,23 @@ public static class EntryEndpoints
             async (BatchIdsRequest request, EntryStore store, ActionAuditLog audit,
                    IHubContext<EntryHub, IEntryHubClient> hubContext) =>
         {
-            var dismissed = 0;
-            foreach (var id in request.Ids)
+            if (request.Ids is null) return Results.BadRequest(new { error = "ids must be an array" });
+            var result = await store.ArchiveBatchAsync(request.Ids, new EntryOutcome
             {
-                var entry = store.ArchiveEntry(id, new EntryOutcome
+                Action = "Dismissed",
+                Success = true,
+                ResultMessage = "Entry dismissed by user (batch)"
+            }, async entry =>
+            {
+                audit.Append(SystemEvent(entry, "Dismissed", "batch", PostActionBehavior.Archive));
+                try { await hubContext.Clients.All.EntryArchived(entry); }
+                catch (Exception ex)
                 {
-                    Action = "Dismissed",
-                    Success = true,
-                    ResultMessage = "Entry dismissed by user (batch)"
-                });
-                if (entry is not null)
-                {
-                    audit.Append(SystemEvent(entry, "Dismissed", "batch", PostActionBehavior.Archive));
-                    await hubContext.Clients.All.EntryArchived(entry);
-                    dismissed++;
+                    // This entry was already committed; a broadcast failure is not an archive failure.
+                    app.Logger.LogWarning(ex, "Could not broadcast batch archive for {Id}", entry.Id);
                 }
-            }
-            return Results.Ok(new { dismissed, total = request.Ids.Count });
+            });
+            return Results.Ok(result);
         });
 
         // --- Batch delete ---

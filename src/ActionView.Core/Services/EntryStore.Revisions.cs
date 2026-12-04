@@ -56,16 +56,42 @@ public sealed partial class EntryStore
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static void WriteEntryFile(string path, Entry entry, string? backup = null)
+    // On Windows a sync client or scanner can briefly deny rename/delete even after
+    // the staged file has been flushed and closed. Retry just the filesystem operation
+    // under the entry lock, never an action, a whole edit, or an entire batch.
+    private static readonly int[] FileRetryDelaysMs = [50, 150, 350, 750];
+
+    private static void RetryFileTransition(string path, Action transition)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { transition(); return; }
+            catch (Exception ex) when (attempt < FileRetryDelaysMs.Length && OperatingSystem.IsWindows()
+                && (ex is IOException or UnauthorizedAccessException) && (ex.HResult & 0xffff) is 5 or 32 or 33
+                && !Directory.Exists(path))
+            {
+                Thread.Sleep(FileRetryDelaysMs[attempt]);
+            }
+        }
+    }
+
+    private void WriteEntryFile(string path, Entry entry, string? backup = null)
     {
         var temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Guid.NewGuid():N}.tmp");
         try
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(entry, WriteOptions));
-            if (backup is null) File.Move(temp, path, overwrite: true);
+            if (backup is null) RetryFileTransition(path, () => File.Move(temp, path, overwrite: true));
             else File.Replace(temp, path, backup); // create the before-image and replace the head together
         }
-        finally { File.Delete(temp); }
+        catch
+        {
+            // A cleanup error must not hide the original commit failure.
+            try { RetryFileTransition(temp, () => File.Delete(temp)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { _logger.LogWarning(ex, "Could not remove staged entry file {TempFile}", temp); }
+            throw;
+        }
     }
 
     private Entry SaveEdition(Entry next, Entry? previous)

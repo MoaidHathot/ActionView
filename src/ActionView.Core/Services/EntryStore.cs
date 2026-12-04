@@ -423,16 +423,57 @@ public sealed partial class EntryStore : IDisposable
         var archiveFilePath = Path.Combine(ArchiveDir, $"{entry.Id}.json");
         var replaced = GetArchivedEntry(id);
         WriteEntryFile(archiveFilePath, entry);
-        if (replaced is not null && replaced.ReceivedAt != entry.ReceivedAt) ClearRevisions(replaced);
+        if (replaced is not null && replaced.ReceivedAt != entry.ReceivedAt)
+        {
+            try { ClearRevisions(replaced); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { _logger.LogWarning(ex, "Could not remove displaced revisions after archiving {Id}", id); }
+        }
 
-        // Remove from active
+        // Keep the entry active and retryable until both filesystem steps have succeeded.
         var activeFilePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
-        if (File.Exists(activeFilePath))
-            File.Delete(activeFilePath);
+        RetryFileTransition(activeFilePath, () => File.Delete(activeFilePath));
         _activeCache.TryRemove(id, out _);
 
         _logger.LogInformation("Archived entry {Id}: {Action}", id, outcome.Action);
         return entry;
+    }
+
+    /// <summary>Archive explicit IDs independently. A missing entry is skipped; a storage failure is retryable by ID.</summary>
+    public async Task<BatchArchiveResult> ArchiveBatchAsync(IReadOnlyCollection<string> ids, EntryOutcome outcome,
+        Func<Entry, Task>? onArchived = null)
+    {
+        var dismissed = 0;
+        var failures = new List<BatchArchiveFailure>();
+        var skipped = 0;
+        foreach (var id in ids)
+        {
+            Entry? entry;
+            try
+            {
+                entry = ArchiveEntry(id, outcome);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _logger.LogWarning(ex, "Could not batch archive entry {Id}", id);
+                var (code, message) = ex switch
+                {
+                    UnauthorizedAccessException => ("access_denied", "Access denied. Retry after syncing finishes, or check write permissions on the active and archive folders."),
+                    IOException io when OperatingSystem.IsWindows() && (io.HResult & 0xffff) is 32 or 33 => ("file_in_use", "An entry file is in use. Retry after the other process releases it."),
+                    JsonException => ("invalid_entry", "Could not read the active entry JSON. Check the server log for details."),
+                    _ => ("storage_error", "Could not move the entry files. Check the server log for details."),
+                };
+                failures.Add(new(id, code, message));
+                continue;
+            }
+
+            if (entry is null) { skipped++; continue; }
+            dismissed++;
+            // Audit and notify each committed item before processing the next one,
+            // after releasing its file lock. Don't buffer entire entries for large batches.
+            if (onArchived is not null) await onArchived(entry);
+        }
+        return new(dismissed, ids.Count, skipped, failures);
     }
 
     /// <summary>Permanently delete an entry.</summary>
