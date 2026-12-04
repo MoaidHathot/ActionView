@@ -79,6 +79,8 @@ The dashboard provides:
 - **Saved views** -- named filter presets (by tag and/or type) that split the feed into lanes such as Work and Personal. Configure them in `actionview.json` or manage them from the UI (add, rename, change icon/tags, reorder, delete); each pill shows a live count, and an always-present **All** view shows everything.
 - **Filtering & sort** -- filter by type, severity, source, tags (with **Any/All** matching), and free-text search; sort by created/priority/severity/title, ascending or descending. Tags appear on each row and are click-to-filter.
 - **History view** -- archived entries with outcomes, the same saved views / filters / sort, and a paginated **Load more**.
+- **Batch cleanup** -- in Active, use **Filters** to narrow by type, producer or **Title contains** (case-insensitive substring). **Select** beside the result count lets you pick rows, a group, or **Select all N matches**, then **Archive** or **Delete**. Selection uses explicit IDs, clears when the filters change, and does not grow when new matches arrive. Archive moves entries to History without running their actions.
+- **Content versions** -- an updated entry shows `v2`, `v3`, etc. Open **Changes** on the active or archived entry to compare two retained versions, field by field, in unified or split view. ActionView keeps the current version and up to 25 previous versions per entry. Dashboard edits/reverts, REST/MCP updates and republishing the same active ID are tracked. Viewing, pinning, and archiving don't create versions. Tracking starts with the first edit under this version of ActionView; write through ActionView rather than editing `data/active` directly. Permanent deletion removes the entry's saved versions.
 - **Detail panel** -- rendered content blocks (markdown, code with syntax highlighting, tables, JSON, key-value pairs, alerts, links) and action buttons. Blocks marked `editable` can be edited inline (persisted, with an original/diff view and one-click revert), and each action button shows a command preview and its last-run outcome.
 - **Activity log** -- a per-entry, append-only history of everything that ran against an entry (actions, section approvals, edits, dismiss/delete) with command, exit status, duration, and streamed output. Survives archive/dismiss/delete. Opened from the History icon in the detail panel; also exposed globally at `/api/history/actions`.
 - **Live action progress** -- actions run as background jobs: the button shows a spinner, elapsed timer, streamed output tail, and a **Cancel** button while running, then the success/failure outcome. Long-running commands never block the UI.
@@ -204,10 +206,13 @@ The server exposes these endpoints:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/entries` | List active entries (query: `type`, `severity`, `source`, `tags`, `tagMode`, `search`, `sort`, `dir`) |
+| `GET` | `/api/entries` | List active entries (query: `type`, `severity`, `source`, `tags`, `tagMode`, `search`, `titleContains`, `sort`, `dir`) |
 | `POST` | `/api/entries` | Ingest an entry (raw JSON body). On failure returns `400` with `{ error: "validation_failed", validation: { ok, errors[], warnings[] } }`. |
 | `POST` | `/api/entries/validate` | Validate an entry (raw JSON body) **without** ingesting. Query: `strict`, `includeNormalized`. Returns `{ ok, errors[], warnings[] }`. |
 | `GET` | `/api/entries/{id}` | Get entry detail (marks as viewed) |
+| `PUT` | `/api/entries/{id}` | Update an active entry in place; omitted fields stay unchanged. |
+| `GET` | `/api/entries/{id}/revisions` | Read-only list of `{number, savedAt}`, newest first, including current. Use `?archived=true` for a History entry. |
+| `GET` | `/api/entries/{id}/revisions/{number}` | Read that version's entry JSON without marking it viewed. Same `archived` option. |
 | `POST` | `/api/entries/{id}/actions/{actionIndex}` | Start an entry action. Runs as a **background job**; returns `202` with the `ActionJob`. Progress/completion arrive over SignalR. |
 | `POST` | `/api/entries/{entryId}/blocks/{path}/actions/{actionIndex}` | Start a block/section action, addressed by a dot-delimited block **path** (e.g. `3.0` = `content[3].content[0]`), so nested-section actions resolve. Also a background job. |
 | `PATCH` | `/api/entries/{entryId}/blocks/{path}` | Edit a block's text (`{ value }`). Persists to the entry, capturing the original on first edit. |
@@ -217,8 +222,9 @@ The server exposes these endpoints:
 | `GET` | `/api/jobs/{jobId}` | Get an action job snapshot (status, exit code, output tail). |
 | `POST` | `/api/jobs/{jobId}/cancel` | Cancel a running action job (kills the process tree). |
 | `POST` | `/api/entries/{id}/dismiss` | Dismiss (archive) an entry |
+| `POST` | `/api/entries/batch/dismiss` or `/api/entries/batch/delete` | Archive or permanently delete the explicit active IDs in `{ "ids": [...] }`. Returns completed and requested counts. |
 | `DELETE` | `/api/entries/{id}` | Permanently delete an entry |
-| `GET` | `/api/history` | List archived entries (query: `type`, `severity`, `source`, `tags`, `tagMode`, `search`, `sort`, `dir`, `limit`, `offset`) |
+| `GET` | `/api/history` | List archived entries (query: `type`, `severity`, `source`, `tags`, `tagMode`, `search`, `titleContains`, `sort`, `dir`, `limit`, `offset`) |
 | `GET` | `/api/history/{id}` | Get archived entry detail |
 | `GET` | `/api/history/actions` | Global action activity feed across all entries (newest first). Query: `limit`. |
 | `GET` | `/api/stats` | Dashboard statistics |
@@ -561,6 +567,7 @@ data/
   inbox/     # Drop zone for new entry files
   active/    # Validated entries currently shown in the dashboard
   archive/   # Completed or dismissed entries with outcome metadata
+  revisions/ # Previous entry versions, created on the first edit
   errors/    # Invalid entries with .error.txt companion files
 ```
 

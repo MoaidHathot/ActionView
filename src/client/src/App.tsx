@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Activity, Clock, FileText, Wifi, WifiOff, Rows3, Sun, Moon } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef, type SetStateAction } from 'react';
+import { Activity, Clock, FileText, Wifi, WifiOff, ListChecks, Sun, Moon, X } from 'lucide-react';
 import type { Entry, DashboardStats, EntryFilters, SortOption, ClientConfig, ViewCounts } from './types';
 import type { UndoItem } from './components/UndoToast';
 import { api } from './api/client';
@@ -32,7 +32,7 @@ export default function App() {
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState<EntryFilters>({});
+  const [filters, setFilterState] = useState<EntryFilters>({});
   const [sort, setSort] = useState<SortOption>({ field: 'default', direction: 'desc' });
   const [clientConfig, setClientConfig] = useState<ClientConfig | null>(null);
   const [viewCounts, setViewCounts] = useState<ViewCounts | null>(null);
@@ -44,6 +44,22 @@ export default function App() {
   // Batch selection state
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchMessage, setBatchMessage] = useState('');
+  const [loadedScope, setLoadedScope] = useState('');
+  const [loadError, setLoadError] = useState(false);
+  const [reloadGeneration, setReloadGeneration] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const detailRequest = useRef(0);
+  const scope = JSON.stringify([filters, sort]);
+  const ready = loadedScope === scope && !loadError;
+  const setFilters = useCallback((next: SetStateAction<EntryFilters>) => {
+    activeRequest.current?.abort();
+    ++detailRequest.current;
+    setSelectedIds(new Set());
+    setBatchMessage('');
+    setLoadError(false);
+    setFilterState(next);
+  }, []);
 
   // Undo state
   const [undoItems, setUndoItems] = useState<UndoItem[]>([]);
@@ -51,37 +67,43 @@ export default function App() {
   // Shortcut help
   const [showShortcuts, setShowShortcuts] = useState(false);
 
-  // Derive unique types and sources from current entries for filter dropdowns
+  // Facets describe the full queue so the other producers/types stay discoverable after filtering.
   const uniqueTypes = useMemo(
-    () => [...new Set(entries.map((e) => e.type))].sort(),
-    [entries],
+    () => Object.keys(stats?.countByType ?? {}).sort(), [stats],
   );
   const uniqueSources = useMemo(
-    () => [...new Set(entries.map((e) => e.source))].sort(),
-    [entries],
+    () => Object.keys(stats?.countBySource ?? {}).sort(), [stats],
   );
 
   // Saved-view bar wiring for the active feed.
   const viewBinding = useViewBinding(filters, setFilters, views, createView, deleteView);
 
   const loadEntries = useCallback(async () => {
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
     try {
-      const [entriesData, statsData] = await Promise.all([
-        api.getEntries(filters, sort),
-        api.getStats(),
-      ]);
+      const entriesData = await api.getEntries(filters, sort, request.signal);
+      if (request.signal.aborted) return;
       setEntries(entriesData);
-      setStats(statsData);
+      setLoadedScope(scope);
+      setLoadError(false);
+      const ids = new Set(entriesData.map(e => e.id));
+      setSelectedIds(prev => new Set([...prev].filter(id => ids.has(id))));
+      setSelectedEntry(prev => prev ? entriesData.find(e => e.id === prev.id) ?? null : null);
     } catch (err) {
+      if (request.signal.aborted) return;
+      setLoadError(true);
       console.error('Failed to load entries:', err);
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
-  }, [filters, sort]);
+  }, [filters, sort, scope]);
 
   useEffect(() => {
-    loadEntries();
-  }, [loadEntries]);
+    const timer = window.setTimeout(loadEntries, filters.search || filters.titleContains || filters.tags ? 180 : 0);
+    return () => { window.clearTimeout(timer); activeRequest.current?.abort(); };
+  }, [loadEntries, filters, reloadGeneration]);
 
   useEffect(() => {
     const reloadIfVisible = () => {
@@ -108,32 +130,31 @@ export default function App() {
 
   // Refresh per-view counts whenever the active set changes (load, SignalR add/archive/delete).
   useEffect(() => {
-    api.getViewCounts()
-      .then(setViewCounts)
-      .catch((err) => console.error('Failed to load view counts:', err));
+    // Archive/delete broadcasts one event per ID; coalesce count refreshes for a batch.
+    let active = true;
+    const timer = window.setTimeout(() => Promise.all([api.getStats(), api.getViewCounts()])
+      .then(([s, counts]) => { if (active) { setStats(s); setViewCounts(counts); } })
+      .catch((err) => console.error('Failed to load counts:', err)), 80);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [entries]);
+
+  const removeFromFeed = useCallback((id: string) => {
+    setEntries(prev => prev.filter(e => e.id !== id));
+    setSelectedIds(prev => { const next = new Set(prev); next.delete(id); return next; });
+    setSelectedEntry(prev => prev?.id === id ? null : prev);
+  }, []);
 
   const { isConnected } = useSignalR({
     onEntriesAdded: (newEntries) => {
       loadEntries();
       addToast(newEntries);
     },
-    onEntryArchived: (archivedEntry) => {
-      setEntries((prev) => prev.filter((e) => e.id !== archivedEntry.id));
-      setStats((prev) => prev ? { ...prev, totalPending: Math.max(0, prev.totalPending - 1) } : prev);
-      if (selectedEntry?.id === archivedEntry.id) {
-        setSelectedEntry(null);
-      }
-    },
-    onEntryDeleted: (entryId) => {
-      setEntries((prev) => prev.filter((e) => e.id !== entryId));
-      setStats((prev) => prev ? { ...prev, totalPending: Math.max(0, prev.totalPending - 1) } : prev);
-      if (selectedEntry?.id === entryId) {
-        setSelectedEntry(null);
-      }
-    },
+    onEntryArchived: entry => removeFromFeed(entry.id),
+    onEntryDeleted: removeFromFeed,
     onEntryUpdated: (updatedEntry) => {
-      setEntries((prev) => prev.map((e) => (e.id === updatedEntry.id ? updatedEntry : e)));
+      // An edit can move a row in or out of this filter or sort order.
+      setSelectedIds(prev => { const next = new Set(prev); next.delete(updatedEntry.id); return next; });
+      void loadEntries();
       if (selectedEntry?.id === updatedEntry.id) {
         setSelectedEntry(updatedEntry);
       }
@@ -159,8 +180,10 @@ export default function App() {
   });
 
   const handleSelectEntry = useCallback(async (entry: Entry) => {
+    const request = ++detailRequest.current;
     try {
       const fullEntry = await api.getEntry(entry.id);
+      if (request !== detailRequest.current) return;
       setSelectedEntry(fullEntry);
       setEntries((prev) => prev.map((e) => (e.id === fullEntry.id ? fullEntry : e)));
       if (entry.status === 'pending') {
@@ -230,33 +253,35 @@ export default function App() {
     });
   }, []);
 
-  const handleSelectAll = useCallback(() => {
+  const toggleSet = useCallback((ids: string[]) => {
     setSelectedIds((prev) => {
-      if (prev.size === entries.length) return new Set();
-      return new Set(entries.map((e) => e.id));
+      const next = new Set(prev);
+      const remove = ids.every(id => next.has(id));
+      for (const id of ids) { if (remove) next.delete(id); else next.add(id); }
+      return next;
     });
-  }, [entries]);
+  }, []);
 
   const handleClearSelection = useCallback(() => {
     setSelectedIds(new Set());
     setSelectionMode(false);
   }, []);
 
-  const handleBatchComplete = useCallback(() => {
+  const handleBatchComplete = useCallback((message: string) => {
+    setBatchMessage(message);
     setSelectedIds(new Set());
     setSelectionMode(false);
-    loadEntries();
-  }, [loadEntries]);
+    setReloadGeneration(n => n + 1); // refresh the current query, even if it changed mid-request
+  }, []);
 
-  // Compute common action labels for batch bar
+  // The only IDs sent to a destructive operation are selected rows from the loaded query.
+  const selectedRows = useMemo(() => ready ? entries.filter(e => selectedIds.has(e.id)) : [], [ready, entries, selectedIds]);
   const commonActions = useMemo(() => {
-    if (selectedIds.size === 0) return [];
-    const selected = entries.filter((e) => selectedIds.has(e.id));
-    if (selected.length === 0) return [];
-    const labelSets = selected.map((e) => new Set(e.actions.map((a) => a.label)));
+    if (!selectedRows.length) return [];
+    const labelSets = selectedRows.map(e => new Set(e.actions.map(a => a.label)));
     const first = labelSets[0];
     return [...first].filter((label) => labelSets.every((s) => s.has(label)));
-  }, [entries, selectedIds]);
+  }, [selectedRows]);
 
   // --- Undo ---
   const handleUndoCreated = useCallback((item: UndoItem) => {
@@ -292,13 +317,13 @@ export default function App() {
       { key: 'j', label: 'j', description: 'Next entry', handler: () => selectByIndex(currentIndex + 1) },
       { key: 'k', label: 'k', description: 'Previous entry', handler: () => selectByIndex(Math.max(0, currentIndex - 1)) },
       { key: 'x', label: 'x', description: 'Toggle selection on focused entry', handler: () => {
-        if (selectedEntry) {
+        if (ready && selectedEntry && entries.some(e => e.id === selectedEntry.id)) {
           if (!selectionMode) setSelectionMode(true);
           handleToggleSelect(selectedEntry.id);
         }
       }},
-      { key: 'd', label: 'd', description: 'Dismiss selected entry', handler: () => {
-        if (selectedEntry) handleDismissById(selectedEntry.id);
+      { key: 'd', label: 'd', description: 'Archive selected entry', handler: () => {
+        if (ready && selectedEntry && !selectionMode) handleDismissById(selectedEntry.id);
       }},
       { key: 'e', label: 'e', description: 'Edit selected entry', handler: () => {
         // Editing is handled in EntryDetail — this is a hint
@@ -308,7 +333,7 @@ export default function App() {
           try {
             const updated = await api.pinEntry(selectedEntry.id);
             handleEntryUpdated(updated);
-          } catch {}
+          } catch (err) { console.error('Pin toggle failed:', err); }
         }
       }},
       { key: '/', label: '/', description: 'Focus search', handler: () => {
@@ -339,7 +364,7 @@ export default function App() {
       },
     ],
     [
-      currentIndex, selectByIndex, selectedEntry, selectionMode,
+      currentIndex, selectByIndex, selectedEntry, selectionMode, ready, entries,
       handleDismissById, handleEntryUpdated, handleToggleSelect, handleClearSelection,
       showShortcuts,
     ],
@@ -347,7 +372,7 @@ export default function App() {
 
   useKeyboardShortcuts({ shortcuts, enabled: view === 'active' });
 
-  const pendingCount = stats?.totalPending ?? 0;
+  const activeCount = viewCounts?.all ?? ((stats?.totalPending ?? 0) + (stats?.totalViewed ?? 0));
 
   return (
     <div className="app">
@@ -355,9 +380,6 @@ export default function App() {
         <div className="app-title">
           <Activity size={20} />
           <h1>ActionView</h1>
-          {pendingCount > 0 && (
-            <span className="badge">{pendingCount}</span>
-          )}
         </div>
         <div className="app-nav">
           <button
@@ -366,7 +388,7 @@ export default function App() {
           >
             <Activity size={14} />
             Active
-            {pendingCount > 0 && <span className="badge-small">{pendingCount}</span>}
+            {activeCount > 0 && <span className="badge-small" title="All active entries">{activeCount}</span>}
           </button>
           <button
             className={`nav-btn ${view === 'history' ? 'active' : ''}`}
@@ -392,18 +414,6 @@ export default function App() {
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <button
-            className={`icon-btn ${selectionMode ? 'active' : ''}`}
-            onClick={() => {
-              setSelectionMode((prev) => {
-                if (prev) setSelectedIds(new Set());
-                return !prev;
-              });
-            }}
-            title="Toggle batch selection (s)"
-          >
-            <Rows3 size={16} />
-          </button>
           <div className="app-status">
             {isConnected ? (
               <span className="status-connected"><Wifi size={14} /> Live</span>
@@ -416,7 +426,7 @@ export default function App() {
 
       <main className="app-main">
         {view === 'active' ? (
-          <div className="split-panel">
+          <div className={`split-panel ${selectedEntry ? 'has-detail' : ''}`}>
             <div className="panel-left">
               <ViewBar
                 views={views}
@@ -438,15 +448,26 @@ export default function App() {
                 sort={sort}
                 onSortChange={setSort}
               />
-              {selectionMode && selectedIds.size > 0 && (
+              <div className="queue-tools">
+                <span>{ready ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}` : loadError ? 'Unavailable' : 'Filtering…'}</span>
+                {selectionMode && ready && entries.length > 0 && <button className="select-all-btn" onClick={() => toggleSet(entries.map(e => e.id))}>
+                  {selectedRows.length === entries.length ? 'Deselect all' : entries.length === 1 ? 'Select 1 match' : `Select all ${entries.length} matches`}
+                </button>}
+                <button className="queue-select" aria-pressed={selectionMode} title="Select entries for batch operations (s)"
+                  onClick={() => { if (selectionMode) handleClearSelection(); else { setSelectionMode(true); setBatchMessage(''); } }}>
+                  <ListChecks size={14} /> {selectionMode ? 'Done' : 'Select'}
+                </button>
+              </div>
+              {batchMessage && <div role="status" className="batch-message">{batchMessage}
+                <button className="icon-btn" aria-label="Dismiss batch result" onClick={() => setBatchMessage('')}><X size={12} /></button></div>}
+              {selectionMode && ready && (
                 <BatchActionBar
-                  selectedIds={selectedIds}
+                  ids={selectedRows.map(e => e.id)}
                   commonActions={commonActions}
-                  onClearSelection={handleClearSelection}
-                  onBatchComplete={handleBatchComplete}
+                  onComplete={handleBatchComplete}
                 />
               )}
-              {loading ? (
+              {loadError ? <div className="loading" role="alert">Could not load entries. <button onClick={loadEntries}>Retry</button></div> : loading || !ready ? (
                 <div className="loading">Loading...</div>
               ) : (
                 <EntryList
@@ -457,7 +478,9 @@ export default function App() {
                   selectionMode={selectionMode}
                   selectedIds={selectedIds}
                   onToggleSelect={handleToggleSelect}
-                  onSelectAll={handleSelectAll}
+                  onToggleGroup={toggleSet}
+                  onSourceClick={source => setFilters(prev => ({ ...prev, source }))}
+                  filtered={Object.values(filters).some(Boolean)}
                   onTagClick={viewBinding.onTagClick}
                 />
               )}
@@ -465,7 +488,10 @@ export default function App() {
             <div className="panel-right">
               {selectedEntry ? (
                 <EntryDetail
+                  key={selectedEntry.id}
                   entry={selectedEntry}
+                  onBack={() => setSelectedEntry(null)}
+                  onFilter={criteria => { setFilters(prev => ({ ...prev, ...criteria })); setSelectedEntry(null); }}
                   onDismiss={handleDismiss}
                   onDelete={handleDelete}
                   onEntryUpdated={handleEntryUpdated}
@@ -487,7 +513,6 @@ export default function App() {
             createView={createView}
             deleteView={deleteView}
             defaultTagMode={clientConfig?.tagMatchMode ?? 'any'}
-            counts={viewCounts}
             replaceViews={replaceViews}
           />
         ) : (

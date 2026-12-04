@@ -24,7 +24,7 @@ export function EntryEditor({ entry, onSave, onCancel }: Props) {
     try {
       const update: EntryUpdateRequest = {};
       if (title !== entry.title) update.title = title;
-      if (subtitle !== (entry.subtitle ?? '')) update.subtitle = subtitle || undefined;
+      if (subtitle !== (entry.subtitle ?? '')) update.subtitle = subtitle;
       if (severity !== entry.severity) update.severity = severity;
       if (priority !== entry.priority) update.priority = priority;
 

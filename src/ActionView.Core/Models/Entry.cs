@@ -64,6 +64,12 @@ public sealed class Entry
 
     // --- Metadata (managed by the backend, not set by external tools) ---
 
+    /// <summary>Content revision, starting at 1. Viewing, pinning and archiving are not edits.</summary>
+    public int Revision { get; set; } = 1;
+
+    /// <summary>When the most recent content revision was saved.</summary>
+    public DateTimeOffset? RevisedAt { get; set; }
+
     /// <summary>Current status of the entry in the pipeline.</summary>
     public EntryStatus Status { get; set; } = EntryStatus.Pending;
 

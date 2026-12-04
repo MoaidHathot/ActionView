@@ -1,10 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useId, useState } from 'react';
 import { Search, X, Filter } from 'lucide-react';
 import type { EntryFilters, SortOption, TagMatchMode } from '../types';
 import { SortControl } from './SortControl';
-
-// How long to wait after the last keystroke before applying the search filter.
-const SEARCH_DEBOUNCE_MS = 250;
 
 interface Props {
   filters: EntryFilters;
@@ -20,46 +17,11 @@ export function FilterBar({
   filters, onChange, types, sources, defaultTagMode = 'any', sort, onSortChange,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
-
-  // Local, immediately-responsive copy of the search box. The value is only
-  // pushed up to `filters` (which triggers a refetch) after the user pauses
-  // typing, so we don't hit the API on every keystroke.
-  const [searchText, setSearchText] = useState(filters.search ?? '');
-  const [lastExternalSearch, setLastExternalSearch] = useState(filters.search ?? '');
-
-  // If the search changes externally (Clear button, applying a saved view),
-  // reset the local box. Adjusting state during render is React's recommended
-  // alternative to a prop->state sync effect.
-  const externalSearch = filters.search ?? '';
-  if (externalSearch !== lastExternalSearch) {
-    setLastExternalSearch(externalSearch);
-    setSearchText(externalSearch);
-  }
-
-  // Debounced propagation: the timer resets on every change and only fires once
-  // typing settles.
-  useEffect(() => {
-    const next = searchText || undefined;
-    if ((filters.search ?? '') === (next ?? '')) return;
-    const handle = setTimeout(() => onChange({ ...filters, search: next }), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(handle);
-  }, [searchText, filters, onChange]);
-
-  const hasFilters = !!(filters.type || filters.severity || filters.source || filters.tags || searchText);
+  const id = useId();
+  const hasFilters = !!(filters.type || filters.severity || filters.source || filters.tags || filters.search || filters.titleContains);
 
   const update = (partial: Partial<EntryFilters>) => {
     onChange({ ...filters, ...partial });
-  };
-
-  const clear = () => {
-    setSearchText('');
-    onChange({});
-  };
-
-  // Clearing the search box applies immediately (no debounce wait).
-  const clearSearch = () => {
-    setSearchText('');
-    onChange({ ...filters, search: undefined });
   };
 
   // Effective tag-match mode shown on the toggle: explicit override, else the
@@ -74,12 +36,13 @@ export function FilterBar({
           <input
             type="text"
             placeholder="Search entries..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
+            aria-label="Search entries"
+            value={filters.search ?? ''}
+            onChange={(e) => update({ search: e.target.value || undefined })}
             className="filter-search-input"
           />
-          {searchText && (
-            <button className="filter-clear-btn" onClick={clearSearch}>
+          {filters.search && (
+            <button className="filter-clear-btn" aria-label="Clear search" onClick={() => update({ search: undefined })}>
               <X size={12} />
             </button>
           )}
@@ -87,13 +50,13 @@ export function FilterBar({
         <button
           className={`filter-toggle-btn ${expanded ? 'active' : ''}`}
           onClick={() => setExpanded(!expanded)}
-          title="Toggle filters"
+          title="Filter by type, producer, title, tags or severity" aria-label="Filters" aria-expanded={expanded}
         >
-          <Filter size={14} />
+          <Filter size={14} /> Filters
           {hasFilters && <span className="filter-indicator" />}
         </button>
         {hasFilters && (
-          <button className="filter-clear-all" onClick={clear}>
+          <button className="filter-clear-all" onClick={() => onChange({})}>
             Clear
           </button>
         )}
@@ -105,8 +68,9 @@ export function FilterBar({
       {expanded && (
         <div className="filter-bar-expanded">
           <div className="filter-group">
-            <label className="filter-label">Type</label>
+            <label htmlFor={`${id}-type`} className="filter-label">Type</label>
             <select
+              id={`${id}-type`}
               className="filter-select"
               value={filters.type ?? ''}
               onChange={(e) => update({ type: e.target.value || undefined })}
@@ -118,8 +82,9 @@ export function FilterBar({
             </select>
           </div>
           <div className="filter-group">
-            <label className="filter-label">Severity</label>
+            <label htmlFor={`${id}-severity`} className="filter-label">Severity</label>
             <select
+              id={`${id}-severity`}
               className="filter-select"
               value={filters.severity ?? ''}
               onChange={(e) => update({ severity: e.target.value || undefined })}
@@ -132,8 +97,9 @@ export function FilterBar({
             </select>
           </div>
           <div className="filter-group">
-            <label className="filter-label">Source</label>
+            <label htmlFor={`${id}-source`} className="filter-label">Producer (source)</label>
             <select
+              id={`${id}-source`}
               className="filter-select"
               value={filters.source ?? ''}
               onChange={(e) => update({ source: e.target.value || undefined })}
@@ -144,8 +110,12 @@ export function FilterBar({
               ))}
             </select>
           </div>
+          <label className="filter-group"><span className="filter-label">Title contains</span>
+            <input className="filter-input" placeholder="e.g. Daily digest" value={filters.titleContains ?? ''}
+              onChange={e => update({ titleContains: e.target.value || undefined })} />
+          </label>
           <div className="filter-group">
-            <label className="filter-label">
+            <div className="filter-label">
               Tags
               <span className="tag-mode-toggle" role="group" aria-label="Tag match mode">
                 <button
@@ -165,17 +135,22 @@ export function FilterBar({
                   All
                 </button>
               </span>
-            </label>
+            </div>
             <input
               type="text"
               className="filter-input"
               placeholder="tag1,tag2"
+              aria-label="Tags"
               value={filters.tags ?? ''}
               onChange={(e) => update({ tags: e.target.value || undefined })}
             />
           </div>
         </div>
       )}
+      {!expanded && (filters.type || filters.source || filters.titleContains) && <div className="filter-summary">
+        {filters.type && <span>Type: {filters.type}</span>}{filters.source && <span>Producer: {filters.source}</span>}
+        {filters.titleContains && <span>Title contains: {filters.titleContains}</span>}
+      </div>}
     </div>
   );
 }

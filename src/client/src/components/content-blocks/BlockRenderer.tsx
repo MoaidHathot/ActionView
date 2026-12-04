@@ -41,7 +41,7 @@ export interface BlockRendererProps {
 
 export function BlockRenderer(props: BlockRendererProps) {
   const inner = <BlockInner {...props} />;
-  if (props.block.editable) {
+  if (props.block.editable && props.onEntryChanged) {
     return (
       <EditableBlock
         block={props.block}

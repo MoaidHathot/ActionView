@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Clock, CheckCircle, XCircle } from 'lucide-react';
-import type { Entry, EntryFilters, SavedView, SortOption, TagMatchMode, ViewCounts } from '../types';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ArrowLeft, Clock, CheckCircle, XCircle } from 'lucide-react';
+import type { Entry, EntryFilters, SavedView, SortOption, TagMatchMode } from '../types';
 import { api } from '../api/client';
 import { formatDistanceToNow } from '../utils/time';
 import { BlockRenderer } from './content-blocks/BlockRenderer';
+import { EntryVersions } from './EntryVersions';
 import { FilterBar } from './FilterBar';
 import { ViewBar } from './ViewBar';
 import { useViewBinding, type NewView } from '../hooks/useViews';
@@ -13,14 +14,13 @@ interface Props {
   createView: (partial: NewView) => Promise<SavedView | undefined>;
   deleteView: (id: string) => Promise<void>;
   defaultTagMode: TagMatchMode;
-  counts?: ViewCounts | null;
   replaceViews: (views: SavedView[]) => Promise<SavedView[] | undefined>;
 }
 
 const MAX_VISIBLE_TAGS = 4;
 const PAGE_SIZE = 50;
 
-export function HistoryView({ views, createView, deleteView, defaultTagMode, counts, replaceViews }: Props) {
+export function HistoryView({ views, createView, deleteView, defaultTagMode, replaceViews }: Props) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,6 +28,7 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, cou
   const [hasMore, setHasMore] = useState(false);
   const [filters, setFilters] = useState<EntryFilters>({});
   const [sort, setSort] = useState<SortOption>({ field: 'default', direction: 'desc' });
+  const activeRequest = useRef<AbortController | null>(null);
 
   const binding = useViewBinding(filters, setFilters, views, createView, deleteView);
 
@@ -41,27 +42,31 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, cou
   );
 
   const loadPage = useCallback(async (offset: number, append: boolean) => {
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
     if (append) setLoadingMore(true);
     else setLoading(true);
     try {
-      const data = await api.getHistory(filters, PAGE_SIZE, offset, sort);
+      const data = await api.getHistory(filters, PAGE_SIZE, offset, sort, request.signal);
+      if (request.signal.aborted) return;
       setEntries((prev) => (append ? [...prev, ...data] : data));
       setHasMore(data.length === PAGE_SIZE);
     } catch (err) {
-      console.error('Failed to load history:', err);
+      if (!request.signal.aborted) console.error('Failed to load history:', err);
     } finally {
-      if (append) setLoadingMore(false);
-      else setLoading(false);
+      if (!request.signal.aborted) { setLoading(false); setLoadingMore(false); }
     }
   }, [filters, sort]);
 
   // Reload the first page whenever filters or sort change.
   useEffect(() => {
-    loadPage(0, false);
-  }, [loadPage]);
+    const timer = window.setTimeout(() => loadPage(0, false), filters.search || filters.titleContains || filters.tags ? 180 : 0);
+    return () => { window.clearTimeout(timer); activeRequest.current?.abort(); };
+  }, [loadPage, filters]);
 
   return (
-    <div className="history-view">
+    <div className={`history-view ${selectedEntry ? 'has-detail' : ''}`}>
       <div className="entry-list">
         <ViewBar
           views={views}
@@ -71,7 +76,6 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, cou
           onApplyView={binding.onApplyView}
           onCreate={binding.onCreate}
           onDelete={binding.onDelete}
-          counts={counts}
           onSaveViews={replaceViews}
         />
         <FilterBar
@@ -152,8 +156,9 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, cou
       </div>
 
       {selectedEntry && (
-        <div className="entry-detail history-detail">
+        <div className="entry-detail history-detail" key={selectedEntry.id}>
           <div className="entry-detail-header">
+            <button className="back-to-list" onClick={() => setSelectedEntry(null)}><ArrowLeft size={14} /> Back to history</button>
             <h2>{selectedEntry.title}</h2>
             {selectedEntry.subtitle && (
               <p className="entry-detail-subtitle">{selectedEntry.subtitle}</p>
@@ -173,9 +178,10 @@ export function HistoryView({ views, createView, deleteView, defaultTagMode, cou
               </div>
             )}
           </div>
+          <EntryVersions entry={selectedEntry} />
           <div className="entry-detail-content">
             {selectedEntry.content.map((block, i) => (
-              <BlockRenderer key={i} block={block} entryId={selectedEntry.id} />
+              <BlockRenderer key={i} block={block} entryId={selectedEntry.id} path={[i]} />
             ))}
           </div>
         </div>

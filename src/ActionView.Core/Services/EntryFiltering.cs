@@ -114,6 +114,9 @@ public static class EntryFiltering
         if (criteria.Tags.Count > 0)
             query = query.Where(e => MatchesTags(e, criteria.Tags, criteria.TagMode));
 
+        if (!string.IsNullOrWhiteSpace(criteria.TitleContains))
+            query = query.Where(e => e.Title.Contains(criteria.TitleContains, StringComparison.OrdinalIgnoreCase));
+
         if (!string.IsNullOrWhiteSpace(criteria.Search))
         {
             var s = criteria.Search;

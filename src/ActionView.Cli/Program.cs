@@ -37,6 +37,7 @@ rootCommand.AddGlobalOption(configOption);
 // Helper to resolve an entry file by full or partial ID
 static string? ResolveEntryFile(string activeDir, string id)
 {
+    if (!EntryStore.IsValidId(id)) { Console.Error.WriteLine("Invalid entry ID."); return null; }
     var filePath = Path.Combine(activeDir, $"{id}.json");
     if (File.Exists(filePath)) return filePath;
 
@@ -412,28 +413,15 @@ dismissCommand.SetHandler((string id, string? configPath) =>
 
     try
     {
-        var json = File.ReadAllText(filePath);
-        var entry = JsonSerializer.Deserialize<Entry>(json, jsonReadOptions);
-
-        if (entry is null)
-        {
-            Console.Error.WriteLine("Error: Could not deserialize entry.");
-            return;
-        }
-
-        entry.Status = EntryStatus.Archived;
-        entry.Outcome = new EntryOutcome
+        using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance, loadActiveCache: false);
+        var entry = store.ArchiveEntry(Path.GetFileNameWithoutExtension(filePath), new EntryOutcome
         {
             Action = "Dismissed",
             Success = true,
             ResultMessage = "Dismissed via CLI"
-        };
-
+        });
+        if (entry is null) { Console.Error.WriteLine("Entry is no longer active."); return; }
         var archivePath = Path.Combine(archiveDir, $"{entry.Id}.json");
-        var updatedJson = JsonSerializer.Serialize(entry, jsonWriteOptions);
-        File.WriteAllText(archivePath, updatedJson);
-
-        File.Delete(filePath);
 
         Console.WriteLine($"Dismissed: {entry.Title}");
         Console.WriteLine($"  Archived to: {archivePath}");
@@ -478,8 +466,9 @@ deleteCommand.SetHandler((string id, string? configPath, bool force) =>
         }
     }
 
-    File.Delete(filePath);
-    Console.WriteLine($"Deleted entry: {id}");
+    using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance, loadActiveCache: false);
+    if (store.DeleteEntry(Path.GetFileNameWithoutExtension(filePath))) Console.WriteLine($"Deleted entry: {id}");
+    else Console.Error.WriteLine("Entry is no longer active.");
 }, deleteIdArgument, configOption, forceOption);
 
 rootCommand.AddCommand(deleteCommand);
@@ -501,18 +490,9 @@ pinCommand.SetHandler((string id, string? configPath) =>
 
     try
     {
-        var json = File.ReadAllText(filePath);
-        var entry = JsonSerializer.Deserialize<Entry>(json, jsonReadOptions);
-        if (entry is null)
-        {
-            Console.Error.WriteLine("Error: Could not deserialize entry.");
-            return;
-        }
-
-        entry.Pinned = !entry.Pinned;
-
-        var updatedJson = JsonSerializer.Serialize(entry, jsonWriteOptions);
-        File.WriteAllText(filePath, updatedJson);
+        using var store = new EntryStore(config.DataDirectory, NullLogger<EntryStore>.Instance, loadActiveCache: false);
+        var entry = store.TogglePin(Path.GetFileNameWithoutExtension(filePath));
+        if (entry is null) { Console.Error.WriteLine("Entry is no longer active."); return; }
 
         Console.WriteLine($"{(entry.Pinned ? "Pinned" : "Unpinned")}: {entry.Title}");
     }

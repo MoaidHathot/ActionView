@@ -20,7 +20,7 @@ interface Options {
  */
 export function useKeyboardShortcuts({ shortcuts, enabled = true }: Options) {
   const shortcutsRef = useRef(shortcuts);
-  shortcutsRef.current = shortcuts;
+  useEffect(() => { shortcutsRef.current = shortcuts; }, [shortcuts]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -29,7 +29,8 @@ export function useKeyboardShortcuts({ shortcuts, enabled = true }: Options) {
       const target = e.target as HTMLElement;
       const isInput =
         target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
+         target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
         target.isContentEditable;
 
       for (const shortcut of shortcutsRef.current) {

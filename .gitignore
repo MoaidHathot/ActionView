@@ -44,6 +44,7 @@ pnpm-debug.log*
 data/inbox/*
 data/active/*
 data/archive/*
+data/revisions/*
 data/errors/*
 !data/**/.gitkeep
 

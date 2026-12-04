@@ -2,7 +2,7 @@ import { formatDistanceToNow } from '../utils/time';
 import type { Entry, Severity } from '../types';
 import {
   GitPullRequest, AlertTriangle, Rocket, Zap, Bell,
-  CircleDot, Circle, Pin, ChevronDown, ChevronRight, X,
+  CircleDot, Circle, Pin, ChevronDown, ChevronRight, Archive,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -15,7 +15,9 @@ interface Props {
   selectionMode: boolean;
   selectedIds: Set<string>;
   onToggleSelect: (id: string) => void;
-  onSelectAll: () => void;
+  onToggleGroup: (ids: string[]) => void;
+  onSourceClick: (source: string) => void;
+  filtered: boolean;
   // Clicking a tag chip scopes the feed to that tag.
   onTagClick?: (tag: string) => void;
 }
@@ -66,7 +68,7 @@ function groupEntries(entries: Entry[]): GroupedEntries[] {
 }
 
 export function EntryList({
-  entries, selectedId, onSelect, onDismiss, selectionMode, selectedIds, onToggleSelect, onSelectAll, onTagClick,
+  entries, selectedId, onSelect, onDismiss, selectionMode, selectedIds, onToggleSelect, onToggleGroup, onTagClick, onSourceClick, filtered,
 }: Props) {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
@@ -74,8 +76,8 @@ export function EntryList({
     return (
       <div className="entry-list-empty">
         <Bell size={32} />
-        <p>No pending entries</p>
-        <p className="subtle">New entries will appear here when your orchestration tools create them.</p>
+        <p>{filtered ? 'No matching entries' : 'No active entries'}</p>
+        <p className="subtle">{filtered ? 'Change or clear the filters to see more entries.' : 'Entries appear here when a producer publishes them.'}</p>
       </div>
     );
   }
@@ -112,12 +114,12 @@ export function EntryList({
         }}
       >
         {selectionMode && (
-          <div className="entry-checkbox" onClick={(e) => { e.stopPropagation(); onToggleSelect(entry.id); }}>
+          <div className="entry-checkbox" onClick={e => e.stopPropagation()}>
             <input
               type="checkbox"
               checked={isChecked}
-              onChange={() => {}}
-              tabIndex={-1}
+              onChange={() => onToggleSelect(entry.id)}
+              aria-label={`Select ${entry.title}`}
             />
           </div>
         )}
@@ -132,14 +134,18 @@ export function EntryList({
           <div className="entry-list-item-header">
             {entry.pinned && <Pin size={12} className="pin-icon" />}
             {Icon && <Icon size={14} />}
-            <span className="entry-list-item-title">{entry.title}</span>
+            {selectionMode ? <span className="entry-list-item-title">{entry.title}</span> :
+              <button type="button" className="entry-list-item-title entry-open" title={entry.title}
+                onClick={e => { e.stopPropagation(); onSelect(entry); }}>{entry.title}</button>}
           </div>
           {entry.subtitle && (
             <div className="entry-list-item-subtitle">{entry.subtitle}</div>
           )}
           <div className="entry-list-item-meta">
-            <span className="entry-source">{entry.source}</span>
+            <button type="button" className="entry-source" title={`Filter by producer: ${entry.source}`}
+              onClick={e => { e.stopPropagation(); onSourceClick(entry.source); }}>{entry.source}</button>
             <span className="entry-time">{formatDistanceToNow(entry.createdAt)}</span>
+            {(entry.revision ?? 1) > 1 && <span className="entry-version-tag" title="Updated in place — open Changes to compare versions">v{entry.revision}</span>}
             <span
               className="severity-dot"
               style={{ backgroundColor: severityColors[entry.severity] }}
@@ -175,14 +181,14 @@ export function EntryList({
           <button
             type="button"
             className="entry-list-item-dismiss"
-            title="Dismiss (d)"
-            aria-label={`Dismiss ${entry.title}`}
+            title="Archive (d)"
+            aria-label={`Archive ${entry.title}`}
             onClick={(e) => {
               e.stopPropagation();
               onDismiss(entry.id);
             }}
           >
-            <X size={14} />
+            <Archive size={14} />
           </button>
         )}
       </div>
@@ -191,29 +197,24 @@ export function EntryList({
 
   return (
     <div className="entry-list">
-      {selectionMode && (
-        <div className="entry-list-select-all">
-          <button className="select-all-btn" onClick={onSelectAll}>
-            {selectedIds.size === entries.length ? 'Deselect All' : 'Select All'}
-          </button>
-        </div>
-      )}
       {hasGroups
         ? groups.map((group) => {
-            if (group.groupId === null) {
+            if (group.groupId === null || (group.entries.length === 1 && !group.entries[0].groupLabel)) {
               return group.entries.map(renderEntry);
             }
 
             const isCollapsed = collapsedGroups.has(group.groupId);
             return (
               <div key={group.groupId} className="entry-group">
-                <div
-                  className="entry-group-header"
-                  onClick={() => toggleGroup(group.groupId!)}
-                >
-                  {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                  <span className="entry-group-label">{group.groupLabel}</span>
-                  <span className="entry-group-count">{group.entries.length}</span>
+                <div className="entry-group-header">
+                  {selectionMode && <input type="checkbox" aria-label={`Select group ${group.groupLabel}`} checked={group.entries.every(e => selectedIds.has(e.id))}
+                    ref={node => { if (node) node.indeterminate = group.entries.some(e => selectedIds.has(e.id)) && !node.checked; }}
+                    onChange={() => onToggleGroup(group.entries.map(e => e.id))} />}
+                  <button className="entry-group-toggle" aria-expanded={!isCollapsed} onClick={() => toggleGroup(group.groupId!)}>
+                    {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                    <span className="entry-group-label">{group.groupLabel}</span>
+                    <span className="entry-group-count">{group.entries.length}</span>
+                  </button>
                 </div>
                 {!isCollapsed && group.entries.map(renderEntry)}
               </div>

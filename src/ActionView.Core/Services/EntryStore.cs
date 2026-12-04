@@ -10,15 +10,15 @@ namespace ActionView.Core.Services;
 /// Manages reading, writing, and moving Entry JSON files across
 /// the inbox/active/archive/errors directory structure.
 /// </summary>
-public sealed class EntryStore : IDisposable
+public sealed partial class EntryStore : IDisposable
 {
     private readonly string _dataDirectory;
     private readonly ILogger<EntryStore> _logger;
     private readonly EntryNormalizer? _normalizer;
     private readonly EntryValidator? _validator;
     private readonly bool _strictIngest;
-    private readonly ConcurrentDictionary<string, Entry> _activeCache = new();
-    private readonly ConcurrentDictionary<string, byte> _internalDeletions = new();
+    private static readonly StringComparer IdComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private readonly ConcurrentDictionary<string, Entry> _activeCache = new(IdComparer);
     private FileSystemWatcher? _activeWatcher;
 
     /// <summary>Raised when entries are removed from active by an external process.</summary>
@@ -26,6 +26,8 @@ public sealed class EntryStore : IDisposable
 
     /// <summary>Raised when entries are added to active by an external process.</summary>
     public event Action<List<Entry>>? EntriesExternallyAdded;
+
+    public event Action<Entry>? EntryExternallyUpdated;
 
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
@@ -53,14 +55,15 @@ public sealed class EntryStore : IDisposable
         ILogger<EntryStore> logger,
         EntryNormalizer? normalizer = null,
         EntryValidator? validator = null,
-        bool strictIngest = false)
+        bool strictIngest = false,
+        bool loadActiveCache = true)
     {
         _dataDirectory = dataDirectory;
         _logger = logger;
         _normalizer = normalizer;
         _validator = validator;
         _strictIngest = strictIngest;
-        LoadActiveEntries();
+        if (loadActiveCache) LoadActiveEntries();
     }
 
     /// <summary>
@@ -73,75 +76,55 @@ public sealed class EntryStore : IDisposable
 
         _activeWatcher = new FileSystemWatcher(ActiveDir, "*.json")
         {
-            NotifyFilter = NotifyFilters.FileName,
-            EnableRaisingEvents = true
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite
         };
 
-        _activeWatcher.Deleted += OnActiveFileDeleted;
-        _activeWatcher.Created += OnActiveFileCreated;
+        _activeWatcher.Deleted += OnActiveFileChanged;
+        _activeWatcher.Created += OnActiveFileChanged;
+        _activeWatcher.Changed += OnActiveFileChanged;
+        _activeWatcher.Renamed += OnActiveFileRenamed;
         _activeWatcher.Error += (_, e) =>
             _logger.LogError(e.GetException(), "Active directory watcher error");
 
+        _activeWatcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching active directory for external changes: {Path}", ActiveDir);
     }
 
-    private void OnActiveFileDeleted(object sender, FileSystemEventArgs e)
+    private void OnActiveFileRenamed(object sender, RenamedEventArgs e)
     {
-        var id = Path.GetFileNameWithoutExtension(e.Name);
-        if (string.IsNullOrEmpty(id)) return;
-
-        // If this deletion was triggered by our own code, ignore it
-        if (_internalDeletions.TryRemove(id, out _)) return;
-
-        // Only raise event if we had it cached (i.e. it was removed externally)
-        if (_activeCache.TryRemove(id, out _))
-        {
-            _logger.LogInformation("Detected external deletion of active entry: {Id}", id);
-            EntriesExternallyDeleted?.Invoke([id]);
-        }
+        RefreshWatchedFile(e.OldName);
+        RefreshWatchedFile(e.Name);
     }
 
-    private void OnActiveFileCreated(object sender, FileSystemEventArgs e)
+    private void OnActiveFileChanged(object sender, FileSystemEventArgs e) => RefreshWatchedFile(e.Name);
+
+    private void RefreshWatchedFile(string? name)
     {
-        var id = Path.GetFileNameWithoutExtension(e.Name);
-        if (string.IsNullOrEmpty(id)) return;
-
-        // If we already have it cached, this was an internal operation
-        if (_activeCache.ContainsKey(id)) return;
-
-        // Small delay to ensure the file is fully written
-        Task.Delay(200).ContinueWith(_ =>
+        if (name is null || !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return;
+        var id = Path.GetFileNameWithoutExtension(name);
+        if (!IsValidId(id)) return;
+        try
         {
-            try
+            WithEntryLock(id, () =>
             {
-                if (!File.Exists(e.FullPath)) return;
-
-                Entry? entry = null;
-                for (var attempt = 0; attempt < 3; attempt++)
+                var entry = ReadActive(id);
+                if (entry is null)
                 {
-                    try
-                    {
-                        var json = File.ReadAllText(e.FullPath);
-                        entry = JsonSerializer.Deserialize<Entry>(json, ReadOptions);
-                        break;
-                    }
-                    catch (IOException) when (attempt < 2)
-                    {
-                        Thread.Sleep(300);
-                    }
+                    if (_activeCache.TryRemove(id, out var removed)) EntriesExternallyDeleted?.Invoke([removed.Id]);
                 }
-
-                if (entry is not null && _activeCache.TryAdd(entry.Id, entry))
+                else if (_activeCache.TryAdd(id, entry)) EntriesExternallyAdded?.Invoke([entry]);
+                else if (_activeCache.TryGetValue(id, out var cached) &&
+                    (entry.Revision != cached.Revision || entry.ReceivedAt != cached.ReceivedAt ||
+                     entry.Status != cached.Status || entry.Pinned != cached.Pinned))
                 {
-                    _logger.LogInformation("Detected externally added active entry: {Id}", entry.Id);
-                    EntriesExternallyAdded?.Invoke([entry]);
+                    _activeCache[id] = entry;
+                    EntryExternallyUpdated?.Invoke(entry);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error processing externally created active file: {Path}", e.FullPath);
-            }
-        });
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        { _logger.LogDebug(ex, "Could not refresh {File}; waiting for the next file event", name); }
     }
 
     /// <summary>
@@ -158,8 +141,7 @@ public sealed class EntryStore : IDisposable
         {
             try
             {
-                var json = File.ReadAllText(file);
-                var entry = JsonSerializer.Deserialize<Entry>(json, ReadOptions);
+                var entry = ReadEntryFile(file);
                 if (entry is not null)
                 {
                     _activeCache[entry.Id] = entry;
@@ -257,29 +239,14 @@ public sealed class EntryStore : IDisposable
             }
         }
 
-        // Enrich with backend metadata
-        if (string.IsNullOrWhiteSpace(entry.Id))
-            entry.Id = Guid.NewGuid().ToString("N");
-
-        entry.Status = EntryStatus.Pending;
-        entry.ReceivedAt = DateTimeOffset.UtcNow;
-
-        // Apply template normalization
-        _normalizer?.Normalize(entry);
-
-        // Write to active directory
-        var activeFilePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
-        var enrichedJson = JsonSerializer.Serialize(entry, WriteOptions);
-        File.WriteAllText(activeFilePath, enrichedJson);
-
-        // Remove from inbox
+        var saved = Publish(entry);
+        if (saved is null)
+        {
+            MoveToErrors(filePath, "Entry id must be a single valid file name");
+            return null;
+        }
         File.Delete(filePath);
-
-        // Cache it
-        _activeCache[entry.Id] = entry;
-
-        _logger.LogInformation("Picked up entry {Id}: {Title}", entry.Id, entry.Title);
-        return entry;
+        return saved;
     }
 
     /// <summary>
@@ -319,26 +286,30 @@ public sealed class EntryStore : IDisposable
             }
         }
 
-        // Enrich with backend metadata
+        return Publish(entry);
+    }
+
+    private Entry? Publish(Entry entry)
+    {
         if (string.IsNullOrWhiteSpace(entry.Id))
             entry.Id = Guid.NewGuid().ToString("N");
-
-        entry.Status = EntryStatus.Pending;
-        entry.ReceivedAt = DateTimeOffset.UtcNow;
-
-        // Apply template normalization
+        if (!IsValidId(entry.Id)) return null;
         _normalizer?.Normalize(entry);
-
-        // Write to active directory
-        var activeFilePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
-        var enrichedJson = JsonSerializer.Serialize(entry, WriteOptions);
-        File.WriteAllText(activeFilePath, enrichedJson);
-
-        // Cache it
-        _activeCache[entry.Id] = entry;
-
-        _logger.LogInformation("Ingested entry {Id}: {Title}", entry.Id, entry.Title);
-        return entry;
+        return WithEntryLock(entry.Id, () =>
+        {
+            var previous = ReadActive(entry.Id);
+            if (previous is not null)
+            {
+                entry.Id = previous.Id; // preserve canonical casing on case-insensitive file systems
+                entry.CreatedAt = previous.CreatedAt;
+                entry.Pinned = previous.Pinned; // a producer refresh should not undo the reviewer's pin
+            }
+            entry.Status = previous?.Status ?? EntryStatus.Pending;
+            entry.ViewedAt = previous?.ViewedAt;
+            entry.ReceivedAt = previous is null ? DateTimeOffset.UtcNow : previous.ReceivedAt;
+            entry.Outcome = null;
+            return SaveEdition(entry, previous);
+        });
     }
 
     /// <summary>
@@ -346,20 +317,27 @@ public sealed class EntryStore : IDisposable
     /// </summary>
     public Entry? UpdateEntry(string id, Action<Entry> applyUpdates)
     {
-        if (!_activeCache.TryGetValue(id, out var entry)) return null;
-
-        applyUpdates(entry);
-        SaveActiveEntry(entry);
-
-        _logger.LogInformation("Updated entry {Id}: {Title}", id, entry.Title);
-        return entry;
+        if (!IsValidId(id)) return null;
+        return WithEntryLock(id, () =>
+        {
+            var previous = ReadActive(id);
+            if (previous is null) return null;
+            // Work on a private copy: a failed callback/write must not leak a partial edit to readers.
+            var next = JsonSerializer.Deserialize<Entry>(JsonSerializer.SerializeToElement(previous, WriteOptions), ReadOptions)!;
+            applyUpdates(next);
+            return SaveEdition(next, previous);
+        });
     }
 
     /// <summary>
     /// Moves an archived entry back to active (for undo/rollback).
     /// </summary>
     public Entry? UnarchiveEntry(string id)
+        => IsValidId(id) ? WithEntryLock(id, () => UnarchiveCore(id)) : null;
+
+    private Entry? UnarchiveCore(string id)
     {
+        if (File.Exists(Path.Combine(ActiveDir, id + ".json"))) return null;
         var archivePath = Path.Combine(ArchiveDir, $"{id}.json");
         if (!File.Exists(archivePath)) return null;
 
@@ -375,8 +353,7 @@ public sealed class EntryStore : IDisposable
 
             // Write to active
             var activePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
-            var updatedJson = JsonSerializer.Serialize(entry, WriteOptions);
-            File.WriteAllText(activePath, updatedJson);
+            WriteEntryFile(activePath, entry);
 
             // Remove from archive
             File.Delete(archivePath);
@@ -397,13 +374,7 @@ public sealed class EntryStore : IDisposable
     /// <summary>Toggle the pinned state of an entry.</summary>
     public Entry? TogglePin(string id)
     {
-        if (!_activeCache.TryGetValue(id, out var entry)) return null;
-
-        entry.Pinned = !entry.Pinned;
-        SaveActiveEntry(entry);
-
-        _logger.LogInformation("Toggled pin for entry {Id}: Pinned={Pinned}", id, entry.Pinned);
-        return entry;
+        return ChangeQueueState(id, entry => { entry.Pinned = !entry.Pinned; return true; });
     }
 
     /// <summary>Get all active (non-archived) entries in the canonical order.</summary>
@@ -418,36 +389,47 @@ public sealed class EntryStore : IDisposable
     /// <summary>Mark an entry as viewed.</summary>
     public Entry? MarkViewed(string id)
     {
-        if (!_activeCache.TryGetValue(id, out var entry)) return null;
-        if (entry.Status == EntryStatus.Pending)
+        return ChangeQueueState(id, entry =>
         {
+            if (entry.Status != EntryStatus.Pending) return false;
             entry.Status = EntryStatus.Viewed;
             entry.ViewedAt = DateTimeOffset.UtcNow;
-            SaveActiveEntry(entry);
-        }
-        return entry;
+            return true;
+        });
     }
+
+    private Entry? ChangeQueueState(string id, Func<Entry, bool> change) => !IsValidId(id) ? null : WithEntryLock(id, () =>
+    {
+        var entry = ReadActive(id);
+        if (entry is null) return null;
+        if (change(entry)) WriteEntryFile(Path.Combine(ActiveDir, id + ".json"), entry);
+        _activeCache[id] = entry;
+        return entry;
+    });
 
     /// <summary>Archive an entry with an outcome.</summary>
     public Entry? ArchiveEntry(string id, EntryOutcome outcome)
+        => IsValidId(id) ? WithEntryLock(id, () => ArchiveCore(id, outcome)) : null;
+
+    private Entry? ArchiveCore(string id, EntryOutcome outcome)
     {
-        if (!_activeCache.TryRemove(id, out var entry)) return null;
+        var entry = ReadActive(id);
+        if (entry is null) return null;
 
         entry.Status = EntryStatus.Archived;
         entry.Outcome = outcome;
 
         // Write to archive
         var archiveFilePath = Path.Combine(ArchiveDir, $"{entry.Id}.json");
-        var json = JsonSerializer.Serialize(entry, WriteOptions);
-        File.WriteAllText(archiveFilePath, json);
-
-        // Mark as internal so the watcher ignores it
-        _internalDeletions[entry.Id] = 0;
+        var replaced = GetArchivedEntry(id);
+        WriteEntryFile(archiveFilePath, entry);
+        if (replaced is not null && replaced.ReceivedAt != entry.ReceivedAt) ClearRevisions(replaced);
 
         // Remove from active
         var activeFilePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
         if (File.Exists(activeFilePath))
             File.Delete(activeFilePath);
+        _activeCache.TryRemove(id, out _);
 
         _logger.LogInformation("Archived entry {Id}: {Action}", id, outcome.Action);
         return entry;
@@ -456,17 +438,21 @@ public sealed class EntryStore : IDisposable
     /// <summary>Permanently delete an entry.</summary>
     public bool DeleteEntry(string id)
     {
-        if (!_activeCache.TryRemove(id, out _)) return false;
+        return IsValidId(id) && WithEntryLock(id, () =>
+        {
+            var entry = ReadActive(id);
+            if (entry is null) return false;
+            ClearRevisions(entry);
+            File.Delete(Path.Combine(ActiveDir, id + ".json"));
+            _activeCache.TryRemove(id, out _);
+            return true;
+        });
+    }
 
-        // Mark as internal so the watcher ignores it
-        _internalDeletions[id] = 0;
-
-        var filePath = Path.Combine(ActiveDir, $"{id}.json");
-        if (File.Exists(filePath))
-            File.Delete(filePath);
-
-        _logger.LogInformation("Deleted entry {Id}", id);
-        return true;
+    private void ClearRevisions(Entry entry)
+    {
+        var dir = RevisionDir(entry);
+        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
     }
 
     /// <summary>Get archived entries matching <paramref name="criteria"/>, sorted and paginated.</summary>
@@ -481,8 +467,7 @@ public sealed class EntryStore : IDisposable
         {
             try
             {
-                var json = File.ReadAllText(file);
-                var entry = JsonSerializer.Deserialize<Entry>(json, ReadOptions);
+                var entry = ReadEntryFile(file);
                 if (entry is not null)
                     entries.Add(entry);
             }
@@ -507,13 +492,13 @@ public sealed class EntryStore : IDisposable
     /// <summary>Get a single archived entry by ID.</summary>
     public Entry? GetArchivedEntry(string id)
     {
+        if (!IsValidId(id)) return null;
         var filePath = Path.Combine(ArchiveDir, $"{id}.json");
         if (!File.Exists(filePath)) return null;
 
         try
         {
-            var json = File.ReadAllText(filePath);
-            return JsonSerializer.Deserialize<Entry>(json, ReadOptions);
+            return ReadEntryFile(filePath);
         }
         catch
         {
@@ -530,15 +515,9 @@ public sealed class EntryStore : IDisposable
             TotalPending = entries.Count(e => e.Status == EntryStatus.Pending),
             TotalViewed = entries.Count(e => e.Status == EntryStatus.Viewed),
             CountByType = entries.GroupBy(e => e.Type).ToDictionary(g => g.Key, g => g.Count()),
+            CountBySource = entries.GroupBy(e => e.Source).ToDictionary(g => g.Key, g => g.Count()),
             CountBySeverity = entries.GroupBy(e => e.Severity.ToString().ToLowerInvariant()).ToDictionary(g => g.Key, g => g.Count())
         };
-    }
-
-    private void SaveActiveEntry(Entry entry)
-    {
-        var filePath = Path.Combine(ActiveDir, $"{entry.Id}.json");
-        var json = JsonSerializer.Serialize(entry, WriteOptions);
-        File.WriteAllText(filePath, json);
     }
 
     /// <summary>
@@ -588,8 +567,7 @@ public sealed class EntryStore : IDisposable
     {
         if (_activeWatcher is not null)
         {
-            _activeWatcher.Deleted -= OnActiveFileDeleted;
-            _activeWatcher.Created -= OnActiveFileCreated;
+            _activeWatcher.EnableRaisingEvents = false;
             _activeWatcher.Dispose();
             _activeWatcher = null;
         }

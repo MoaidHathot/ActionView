@@ -24,6 +24,9 @@ public sealed class FilterCriteria
     /// <summary>Free-text search across title/subtitle/source/type/tags. Null/empty = no search.</summary>
     public string? Search { get; set; }
 
+    /// <summary>Case-insensitive substring confined to the title for targeted queue cleanup.</summary>
+    public string? TitleContains { get; set; }
+
     /// <summary>When true, search also matches the archived outcome action (history).</summary>
     public bool IncludeOutcomeInSearch { get; set; }
 }

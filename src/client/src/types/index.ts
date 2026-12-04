@@ -28,6 +28,8 @@ export interface Entry {
   content: ContentBlock[];
   actions: EntryAction[];
   status: EntryStatus;
+  revision?: number;
+  revisedAt?: string;
   receivedAt?: string;
   viewedAt?: string;
   outcome?: EntryOutcome;
@@ -35,6 +37,11 @@ export interface Entry {
   groupLabel?: string;
   pinned: boolean;
   priority: number;
+}
+
+export interface EntryRevisionInfo {
+  number: number;
+  savedAt: string;
 }
 
 /**
@@ -279,6 +286,7 @@ export interface DashboardStats {
   totalPending: number;
   totalViewed: number;
   countByType: Record<string, number>;
+  countBySource: Record<string, number>;
   countBySeverity: Record<string, number>;
 }
 
@@ -379,6 +387,7 @@ export interface EntryFilters {
   tags?: string;
   tagMode?: TagMatchMode;
   search?: string;
+  titleContains?: string;
 }
 
 /** How multiple tag filters combine: 'any' (OR) or 'all' (AND). */

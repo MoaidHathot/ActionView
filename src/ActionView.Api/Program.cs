@@ -171,6 +171,7 @@ entryStore.EntriesExternallyAdded += entries =>
 {
     _ = hubContext.Clients.All.EntriesAdded(entries);
 };
+entryStore.EntryExternallyUpdated += entry => _ = hubContext.Clients.All.EntryUpdated(entry);
 
 // Wire background action jobs → SignalR (live progress) + audit log (history) +
 // post-action behavior on success. The runner itself stays free of these deps.

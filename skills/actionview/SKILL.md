@@ -102,6 +102,26 @@ Each diagnostic has a JSON `path` (e.g. `/content/3/type`), a stable `code` (`sc
 
 Examples for each: [references/content-blocks.md](references/content-blocks.md).
 
+## Compose for the reviewer
+
+- **Lead with the decision.** For an inbox digest, show what needs attention and why. Use a few adjacent `stat` blocks for headline counts, a `table` for comparable items, and a `section` for each item that needs its own explanation or actions. Avoid repeating the whole table as expanded detail or giving every zero a headline.
+- **Keep supporting metadata one click away.** A `keyValue` is part of `content` and is visible by default. There is no top-level `metadata` bag. To start collapsed, put this block in `content` (the flag belongs on the **section**):
+
+  ```json
+  {
+    "type": "section", "title": "Run metadata", "defaultCollapsed": true,
+    "content": [{ "type": "keyValue", "pairs": {
+      "Run ID": "1847", "Commit": { "type": "copy", "value": "a3f8c2d9e1f0", "display": "a3f8c2d" }
+    } }]
+  }
+  ```
+
+  The section title remains visible; the browser remembers the reviewer's choice for that entry/section. Collapsed content is still stored, exported, and readable. Use `copy` with a short `display` for opaque IDs and `link` with a descriptive label for destinations. Keep any **required top-level template block** in place; collapse optional details, then validate.
+- **Make related entries easy to clean up.** Use a consistent `type`, stable producer `source`, and recognizable title (e.g. `Daily digest — 2026-12-02`). Use `groupId` plus a human-readable `groupLabel` for several entries about one PR or run. To revise one active item, use `update_entry` on its existing `id`. The dashboard exposes saved revisions under **Changes**.
+- **Put actions where the decision happens.** Put comment-specific actions in that comment's section and reserve the entry footer for whole-entry actions. Order the most useful actions first: in a narrow pane, a long footer shows the first two and groups the rest under **More actions**. Keep the recommendation and blockers visible; collapse IDs, source payloads and routine background, not the decision itself.
+
+See the [digest composition example](references/content-blocks.md#composition-tips) for a complete `content` arrangement.
+
 ## Actions — buttons the user clicks
 
 Each action declares a `command` (HTTP or CLI) and a post-execution behavior (`archive`, `keep`, or `delete`). Place actions at the entry level (`entry.actions[]`) or inside a `section` block (`block.actions[]`).

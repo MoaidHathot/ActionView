@@ -1,5 +1,5 @@
-import { type ReactNode } from 'react';
-import { Pin, PinOff, EyeOff, Link2 } from 'lucide-react';
+import { type ReactNode, useRef } from 'react';
+import { Ellipsis, Pin, PinOff, EyeOff, Link2 } from 'lucide-react';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 
 interface Props {
@@ -36,6 +36,7 @@ export function BlockShell({
   blockKey, anchorId, pinned, hidden, blockType, label, onTogglePin, onToggleHide, children,
 }: Props) {
   const { copy, copied } = useCopyToClipboard();
+  const menu = useRef<HTMLDetailsElement>(null);
 
   if (hidden) {
     return (
@@ -63,37 +64,45 @@ export function BlockShell({
       id={anchorId}
       className={`block-shell ${pinned ? 'block-shell-pinned' : ''}`}
       data-block-key={blockKey}
+      data-block-type={blockType}
     >
-      <div className="block-shell-actions" aria-hidden="false">
-        <button
-          type="button"
-          className="block-shell-action"
-          onClick={copyLink}
-          title={copied ? 'Link copied!' : 'Copy link to this block'}
-          aria-label="Copy link to this block"
-        >
-          <Link2 size={12} />
-        </button>
-        <button
-          type="button"
-          className={`block-shell-action ${pinned ? 'block-shell-action-active' : ''}`}
-          onClick={onTogglePin}
-          title={pinned ? 'Unpin block' : 'Pin block to top'}
-          aria-label={pinned ? 'Unpin block' : 'Pin block'}
-        >
-          {pinned ? <PinOff size={12} /> : <Pin size={12} />}
-        </button>
-        <button
-          type="button"
-          className="block-shell-action"
-          onClick={onToggleHide}
-          title="Hide block"
-          aria-label="Hide block"
-        >
-          <EyeOff size={12} />
-        </button>
-      </div>
-      {children}
+      <div className="block-shell-body">{children}</div>
+      <details className="block-tools" ref={menu}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}
+        onKeyDown={e => { if (e.key === 'Escape' && e.currentTarget.open) {
+          e.stopPropagation(); e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus();
+        } }}>
+        <summary aria-label={`Tools for ${label ?? blockType}`} title="Block tools"><Ellipsis size={15} /></summary>
+        <div className="block-shell-actions" onClick={() => { if (menu.current) menu.current.open = false; }}>
+          <button
+            type="button"
+            className="block-shell-action"
+            onClick={copyLink}
+            title={copied ? 'Link copied!' : 'Copy link to this block'}
+            aria-label="Copy link to this block"
+          >
+            <Link2 size={14} /> Copy link
+          </button>
+          <button
+            type="button"
+            className={`block-shell-action ${pinned ? 'block-shell-action-active' : ''}`}
+            onClick={onTogglePin}
+            title={pinned ? 'Unpin block' : 'Pin block to top'}
+            aria-label={pinned ? 'Unpin block' : 'Pin block'}
+          >
+            {pinned ? <PinOff size={14} /> : <Pin size={14} />} {pinned ? 'Unpin' : 'Pin to top'}
+          </button>
+          <button
+            type="button"
+            className="block-shell-action"
+            onClick={onToggleHide}
+            title="Hide block"
+            aria-label="Hide block"
+          >
+            <EyeOff size={14} /> Hide block
+          </button>
+        </div>
+      </details>
     </div>
   );
 }

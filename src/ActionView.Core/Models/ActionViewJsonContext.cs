@@ -44,6 +44,7 @@ public sealed class DashboardStats
     public int TotalPending { get; set; }
     public int TotalViewed { get; set; }
     public Dictionary<string, int> CountByType { get; set; } = new();
+    public Dictionary<string, int> CountBySource { get; set; } = new();
     public Dictionary<string, int> CountBySeverity { get; set; } = new();
 }
 

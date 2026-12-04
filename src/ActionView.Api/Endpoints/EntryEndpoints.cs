@@ -25,11 +25,12 @@ public static class EntryEndpoints
 
         // --- List active entries with filtering + optional sort ---
         group.MapGet("/", (EntryStore store, AppConfig config,
-            string? type, string? severity, string? source, string? tags, string? search,
+            string? type, string? severity, string? source, string? tags, string? search, string? titleContains,
             string? tagMode, string? sort, string? dir) =>
         {
             var criteria = EntryFiltering.ParseCriteria(
                 type, severity, source, tags, tagMode, search, config.TagMatchMode);
+            criteria.TitleContains = titleContains?.Trim();
 
             var entries = EntryQuery.RunActive(
                 store.GetActiveEntries(), criteria,
@@ -41,12 +42,15 @@ public static class EntryEndpoints
         // --- Get single entry (marks as viewed) ---
         group.MapGet("/{id}", (string id, EntryStore store) =>
         {
-            var entry = store.GetEntry(id);
-            if (entry is null) return Results.NotFound();
-
-            store.MarkViewed(id);
-            return Results.Ok(entry);
+            var entry = store.MarkViewed(id);
+            return entry is null ? Results.NotFound() : Results.Ok(entry);
         });
+
+        // Read-only content versions. The current head is included without marking it viewed.
+        group.MapGet("/{id}/revisions", (string id, bool? archived, EntryStore store) =>
+            store.GetRevisions(id, archived == true) is { } versions ? Results.Ok(versions) : Results.NotFound());
+        group.MapGet("/{id}/revisions/{number:int}", (string id, int number, bool? archived, EntryStore store) =>
+            store.GetRevision(id, number, archived == true) is { } version ? Results.Ok(version) : Results.NotFound());
 
         // --- Create entry via webhook (POST /api/entries) ---
         // Accepts the raw JSON body so validation errors can be returned with precise
@@ -234,26 +238,27 @@ public static class EntryEndpoints
             var indices = BlockPath.Parse(path);
             if (indices is null) return Results.BadRequest(new { error = "Invalid block path" });
 
-            var check = store.GetEntry(entryId);
-            var target = check is null ? null : BlockPath.Resolve(check, indices);
-            if (check is null || target is null) return Results.NotFound(new { error = "Block not found" });
-
             var newValue = req.Value ?? string.Empty;
             string? original = null;
-            string? blockId = target.Id;
+            string? blockId = null;
+            bool found = false;
 
             var entry = store.UpdateEntry(entryId, e =>
             {
                 var block = BlockPath.Resolve(e, indices);
                 if (block is null) return;
+                found = true;
+                blockId = block.Id;
                 var current = block.GetText();
+                if (current == newValue) return;
                 if (block.Edited is null)
                     block.Edited = new BlockEdit { OriginalText = current, FirstEditedAt = DateTimeOffset.UtcNow, LastEditedAt = DateTimeOffset.UtcNow, Count = 1 };
                 else { block.Edited.LastEditedAt = DateTimeOffset.UtcNow; block.Edited.Count++; }
                 original = block.Edited.OriginalText;
                 block.Body = JsonSerializer.SerializeToElement(newValue);
             });
-            if (entry is null) return Results.NotFound();
+            if (entry is null || !found) return Results.NotFound(new { error = "Block not found" });
+            if (original is null) return Results.Ok(entry); // no edit, audit event or revision
 
             audit.Append(new ActionEvent
             {
@@ -281,20 +286,21 @@ public static class EntryEndpoints
             var indices = BlockPath.Parse(path);
             if (indices is null) return Results.BadRequest(new { error = "Invalid block path" });
 
-            var check = store.GetEntry(entryId);
-            var target = check is null ? null : BlockPath.Resolve(check, indices);
-            if (check is null || target is null) return Results.NotFound(new { error = "Block not found" });
-            if (target.Edited is null) return Results.BadRequest(new { error = "Block has no edit to revert" });
-
-            var blockId = target.Id;
+            string? blockId = null;
+            bool found = false, reverted = false;
             var entry = store.UpdateEntry(entryId, e =>
             {
                 var block = BlockPath.Resolve(e, indices);
-                if (block?.Edited is null) return;
+                if (block is null) return;
+                found = true;
+                if (block.Edited is null) return;
+                blockId = block.Id;
+                reverted = true;
                 block.Body = JsonSerializer.SerializeToElement(block.Edited.OriginalText);
                 block.Edited = null;
             });
-            if (entry is null) return Results.NotFound();
+            if (entry is null || !found) return Results.NotFound(new { error = "Block not found" });
+            if (!reverted) return Results.BadRequest(new { error = "Block has no edit to revert" });
 
             audit.Append(new ActionEvent
             {

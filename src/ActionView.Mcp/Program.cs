@@ -79,6 +79,7 @@ if (!readOnly)
 }
 
 var host = builder.Build();
+host.Services.GetRequiredService<EntryStore>().StartWatchingActive();
 
 // Scan external templates directory if configured
 if (config.Templates.ExternalDirectory is not null)

@@ -10,12 +10,13 @@ public static class HistoryEndpoints
         var group = app.MapGroup("/api/history");
 
         group.MapGet("/", (EntryStore store, AppConfig config,
-            string? type, string? severity, string? source, string? tags, string? search,
+            string? type, string? severity, string? source, string? tags, string? search, string? titleContains,
             string? tagMode, string? sort, string? dir, int? limit, int? offset) =>
         {
             var criteria = EntryFiltering.ParseCriteria(
                 type, severity, source, tags, tagMode, search,
                 config.TagMatchMode, includeOutcomeInSearch: true);
+            criteria.TitleContains = titleContains?.Trim();
 
             var entries = store.GetArchivedEntries(
                 criteria, limit ?? 50, offset ?? 0,

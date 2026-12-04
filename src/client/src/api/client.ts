@@ -1,7 +1,7 @@
 import type {
   Entry, DashboardStats, EntryUpdateRequest,
   BatchResult, EntryTemplate, EntryFilters, SavedView, SortOption, ClientConfig, ViewCounts,
-  ActionEvent, ActionJob,
+  ActionEvent, ActionJob, EntryRevisionInfo,
 } from '../types';
 
 const API_BASE = '/api';
@@ -29,6 +29,7 @@ function applyFilterParams(params: URLSearchParams, filters?: EntryFilters, sort
   if (filters?.tags) params.set('tags', filters.tags);
   if (filters?.tagMode) params.set('tagMode', filters.tagMode);
   if (filters?.search) params.set('search', filters.search);
+  if (filters?.titleContains) params.set('titleContains', filters.titleContains);
   if (sort && sort.field !== 'default') {
     params.set('sort', sort.field);
     params.set('dir', sort.direction);
@@ -38,15 +39,21 @@ function applyFilterParams(params: URLSearchParams, filters?: EntryFilters, sort
 export const api = {
   // --- Entries ---
 
-  getEntries: (filters?: EntryFilters, sort?: SortOption) => {
+  getEntries: (filters?: EntryFilters, sort?: SortOption, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     applyFilterParams(params, filters, sort);
     const qs = params.toString();
-    return fetchJson<Entry[]>(`${API_BASE}/entries${qs ? `?${qs}` : ''}`);
+    return fetchJson<Entry[]>(`${API_BASE}/entries${qs ? `?${qs}` : ''}`, { signal });
   },
 
   getEntry: (id: string) =>
     fetchJson<Entry>(`${API_BASE}/entries/${id}`),
+
+  getRevisions: (id: string, archived: boolean) =>
+    fetchJson<EntryRevisionInfo[]>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions?archived=${archived}`),
+
+  getRevision: (id: string, number: number, archived: boolean) =>
+    fetchJson<Entry>(`${API_BASE}/entries/${encodeURIComponent(id)}/revisions/${number}?archived=${archived}`),
 
   updateEntry: (id: string, update: EntryUpdateRequest) =>
     fetchJson<Entry>(`${API_BASE}/entries/${id}`, {
@@ -135,12 +142,12 @@ export const api = {
 
   // --- History ---
 
-  getHistory: (filters?: EntryFilters, limit = 50, offset = 0, sort?: SortOption) => {
+  getHistory: (filters?: EntryFilters, limit = 50, offset = 0, sort?: SortOption, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     applyFilterParams(params, filters, sort);
     params.set('limit', limit.toString());
     params.set('offset', offset.toString());
-    return fetchJson<Entry[]>(`${API_BASE}/history?${params}`);
+    return fetchJson<Entry[]>(`${API_BASE}/history?${params}`, { signal });
   },
 
   getHistoryEntry: (id: string) =>
