@@ -121,12 +121,10 @@ export default function App() {
     };
   }, [loadEntries]);
 
-  // Load server config once on mount (provides the global tag-match default).
-  useEffect(() => {
-    api.getConfig()
-      .then(setClientConfig)
-      .catch((err) => console.error('Failed to load config:', err));
+  const refreshConfig = useCallback(() => {
+    api.getConfig().then(setClientConfig).catch((err) => console.error('Failed to load config:', err));
   }, []);
+  useEffect(refreshConfig, [refreshConfig]);
 
   // Refresh per-view counts whenever the active set changes (load, SignalR add/archive/delete).
   useEffect(() => {
@@ -164,7 +162,7 @@ export default function App() {
       // dashboard mirrors: saved views, the client config (tag-match default),
       // and per-view counts.
       void reloadViews();
-      api.getConfig().then(setClientConfig).catch(() => {});
+      refreshConfig();
       api.getViewCounts().then(setViewCounts).catch(() => {});
     },
     onActionJobStarted: (job) => jobs.upsert(job),
@@ -176,6 +174,7 @@ export default function App() {
     },
     onReconnected: () => {
       loadEntries();
+      refreshConfig(); // The server may have restarted on a different build.
     },
   });
 
@@ -380,6 +379,13 @@ export default function App() {
         <div className="app-title">
           <Activity size={20} />
           <h1>ActionView</h1>
+          {clientConfig?.serverVersion && (
+            <a className="server-version" href="/api/version" target="_blank" rel="noopener noreferrer"
+              title={`Running server: ${clientConfig.serverVersion}. Open full build details in a new tab.`}
+              aria-label={`ActionView server version ${clientConfig.serverVersion}, open build details in a new tab`}>
+              v{clientConfig.serverVersion}
+            </a>
+          )}
         </div>
         <div className="app-nav">
           <button

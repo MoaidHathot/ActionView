@@ -197,5 +197,5 @@ export const api = {
   // --- Server config (read-only slice the dashboard mirrors) ---
 
   getConfig: () =>
-    fetchJson<ClientConfig>(`${API_BASE}/config`),
+    fetchJson<ClientConfig>(`${API_BASE}/config`, { cache: 'no-store' }),
 };

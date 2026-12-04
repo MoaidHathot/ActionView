@@ -85,6 +85,7 @@ The dashboard provides:
 - **Activity log** -- a per-entry, append-only history of everything that ran against an entry (actions, section approvals, edits, dismiss/delete) with command, exit status, duration, and streamed output. Survives archive/dismiss/delete. Opened from the History icon in the detail panel; also exposed globally at `/api/history/actions`.
 - **Live action progress** -- actions run as background jobs: the button shows a spinner, elapsed timer, streamed output tail, and a **Cancel** button while running, then the success/failure outcome. Long-running commands never block the UI.
 - **Live indicators** -- connection status, unread badges.
+- **Running server version** -- look for the `v…` badge beside the ActionView logo. Select it to see the full build identifier, including the Git commit when available. The badge refreshes when the dashboard reconnects after a server restart.
 
 ### CLI
 
@@ -231,7 +232,8 @@ The server exposes these endpoints:
 | `GET` | `/api/views` | List saved views |
 | `PUT` | `/api/views` | Replace the saved views and persist them back to `actionview.json` |
 | `GET` | `/api/views/counts` | Active-entry counts per view (drives the pill badges) |
-| `GET` | `/api/config` | Client-facing config slice (e.g. the default `tagMatchMode`) |
+| `GET` | `/api/version` | Running API binary's package `version` and full `informationalVersion` (including build metadata when available). |
+| `GET` | `/api/config` | Dashboard defaults, including `tagMatchMode`, and the running `serverVersion`. |
 | `GET` | `/api/files?path={path}` | Serve a local file referenced by an entry. Gated by `fileAccess.allowedRoots` in `actionview.json`. |
 | `GET` | `/api/entries/{id}/export?format={md\|html\|json}` | Export an entry (active or archived) as Markdown, HTML, or raw JSON for archiving / printing. |
 

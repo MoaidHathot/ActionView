@@ -405,6 +405,7 @@ export interface SortOption {
 /** Client-facing slice of server config (GET /api/config). */
 export interface ClientConfig {
   tagMatchMode: TagMatchMode;
+  serverVersion?: string;
 }
 
 /** Active-entry counts: total plus a per-view breakdown keyed by view id. */

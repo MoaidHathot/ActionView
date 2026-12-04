@@ -112,6 +112,7 @@ body {
 
 .app-title {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   color: var(--text-heading);
@@ -123,6 +124,20 @@ body {
   letter-spacing: -0.3px;
   margin: 0;
 }
+
+.server-version {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: 11px/1.4 var(--font-mono);
+  text-decoration: none;
+}
+.server-version:hover, .server-version:focus-visible { color: var(--accent); border-color: var(--accent); }
 
 .app-nav {
   display: flex;
@@ -3719,6 +3734,12 @@ button.entry-source { border: 1px solid var(--border); color: var(--text); curso
   .split-panel .panel-left, .history-view .entry-list { width: 100%; min-width: 0; border-right: 0; }
   .split-panel:not(.has-detail) .panel-right, .split-panel.has-detail .panel-left, .history-view.has-detail .entry-list { display: none; }
   .back-to-list { display: inline-flex; margin-bottom: 10px; font-size: 12px; }
+}
+
+@media (max-width: 440px) {
+  .app-title { flex-direction: column; gap: 0; }
+  .server-version { padding: 0 3px; max-width: 10ch; }
+  .app-nav .nav-btn > svg { display: none; }
 }
 
 /* --- Elevation for floating surfaces --- */
