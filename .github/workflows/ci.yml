@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      upload-packages:
+        type: boolean
+        default: false
+    outputs:
+      artifact-id:
+        description: Immutable package artifact from this run
+        value: ${{ jobs.build.outputs.artifact-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build the dashboard and pack the tools
+        run: ./pack.ps1
+
+      - name: Test the Release build
+        run: dotnet test src/ActionView.Tests --configuration Release
+
+      - name: Test the Python adapters
+        run: python -m unittest discover -s tests
+
+      - name: Install all three tools from the freshly built packages
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw src/Directory.Build.props)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+          $source = (Resolve-Path artifacts).Path
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'smoke-packages'
+          $tools = Join-Path $env:RUNNER_TEMP 'smoke-tools'
+          foreach ($id in 'ActionView.Api', 'ActionView.Cli', 'ActionView.Mcp') {
+            if (!(Test-Path -LiteralPath "$source/$id.$version.nupkg" -PathType Leaf)) { throw "Missing $id.$version.nupkg" }
+            dotnet tool install $id --version $version --source $source --tool-path $tools
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload tested release packages
+        id: upload
+        if: inputs.upload-packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
