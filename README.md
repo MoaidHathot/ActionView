@@ -57,6 +57,23 @@ dotnet build src/ActionView.slnx
 dotnet test src/ActionView.Tests
 ```
 
+### Publishing a release to NuGet.org
+
+1. Merge the release commit into `main` through a PR. The required **Build, test and pack** check builds the embedded dashboard, runs the tests, and installs all three tools from the new packages. Their shared version is `Version` in [`src/Directory.Build.props`](src/Directory.Build.props).
+2. Once the NuGet trusted publishing policy is active, `@MoaidHathot` can tag that commit `vX.Y.Z` (the exact package version) and push that single tag to `origin`. For example, in PowerShell:
+
+   ```powershell
+   git fetch origin main
+   $commit = git rev-parse origin/main
+   $props = [xml](git show "${commit}:src/Directory.Build.props" | Out-String)
+   $tag = 'v' + $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+   git tag -a $tag $commit -m "Release $tag" && git push origin "refs/tags/$tag"
+   ```
+
+3. Follow [Publish NuGet](https://github.com/MoaidHathot/ActionView/actions/workflows/publish-nuget.yml). It verifies the tag is on `main`, rebuilds and tests that commit, then publishes `ActionView.Api`, `ActionView.Cli`, and `ActionView.Mcp`. For a partial push, rerun the failed job as the release owner; NuGet skips versions already published.
+
+Release tags cannot be moved or deleted. Only the publish job in the tag-only `nuget-production` environment can exchange GitHub's identity token for a short-lived NuGet key. It consumes the artifact from its own run. PRs and forks can run CI without publishing credentials.
+
 ## Usage
 
 ### Web Dashboard

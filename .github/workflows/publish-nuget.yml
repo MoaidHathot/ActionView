@@ -1,0 +1,90 @@
+name: Publish NuGet
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  verify-tag:
+    name: Verify official release tag
+    if: >-
+      github.event_name == 'push' && github.event.created && !github.event.deleted &&
+      github.ref_type == 'tag' && github.ref_protected &&
+      github.repository == 'MoaidHathot/ActionView' && github.repository_id == '1201058179' &&
+      github.actor_id == '8770486' && github.triggering_actor == 'MoaidHathot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tagged commit and package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify "${GITHUB_REF}^{commit}")" != "$(git rev-parse HEAD)" ]] ||
+              ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo 'The release tag must point to the checked-out commit on main.' >&2
+            exit 1
+          fi
+          version=$(python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('src/Directory.Build.props').findtext('PropertyGroup/Version'))")
+          number='(0|[1-9][0-9]*)'
+          stable="^${number}\\.${number}\\.${number}$"
+          if [[ ! $version =~ $stable || $GITHUB_REF_NAME != "v$version" ]]; then
+            echo 'The tag must be vX.Y.Z and exactly match Version in src/Directory.Build.props.' >&2
+            exit 1
+          fi
+
+  build:
+    needs: verify-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      upload-packages: true
+
+  publish:
+    needs: build
+    # A rerun of only this job must also be initiated by the release owner.
+    if: github.triggering_actor == 'MoaidHathot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: nuget-production
+    permissions:
+      id-token: write
+    steps:
+      - name: Require the artifact ID from the successful build
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/nuget-packages
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Get a short-lived NuGet key
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Publish the three versioned packages
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          for id in ActionView.Api ActionView.Cli ActionView.Mcp; do
+            dotnet nuget push "$RUNNER_TEMP/nuget-packages/$id.${GITHUB_REF_NAME#v}.nupkg" \
+              --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
