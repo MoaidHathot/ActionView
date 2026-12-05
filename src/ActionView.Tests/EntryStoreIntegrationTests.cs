@@ -363,20 +363,20 @@ public class EntryStoreIntegrationTests : IDisposable
         var dir = Path.Combine(_tempDir, "archive");
         var target = Path.Combine(dir, entry.Id + ".json");
         File.Copy(Path.Combine(_tempDir, "active", entry.Id + ".json"), target);
-        using var holder = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var watcher = new FileSystemWatcher(dir, "*.tmp");
-        watcher.Created += (_, _) => staged.TrySetResult();
-        watcher.EnableRaisingEvents = true;
-
-        var task = Task.Run(() => _store.ArchiveEntry(entry.Id, new EntryOutcome { Action = "Dismissed" }));
-        try
+        Task<Entry?> archive;
+        bool staged;
+        using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await Task.Delay(150); // hold across the initial move, then allow an atomic retry
+            // The archive operation blocks while retrying. Release the handle on this thread
+            // so a busy test runner cannot starve the callback that would unlock the file.
+            archive = Task.Factory.StartNew(() => _store.ArchiveEntry(entry.Id, new EntryOutcome { Action = "Dismissed" }),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            staged = SpinWait.SpinUntil(() => Directory.EnumerateFiles(dir, "*.tmp").Any(), TimeSpan.FromSeconds(5));
+            if (staged) Thread.Sleep(150); // hold across the initial move
         }
-        finally { holder.Dispose(); }
-        Assert.Equal(entry.Id, (await task)!.Id);
+        var archived = await archive;
+        Assert.True(staged, "Archive did not stage a replacement while the target was locked.");
+        Assert.Equal(entry.Id, archived!.Id);
         Assert.Equal(EntryStatus.Archived, _store.GetArchivedEntry(entry.Id)!.Status);
         Assert.Null(_store.GetEntry(entry.Id));
         Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
